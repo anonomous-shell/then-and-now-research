@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+
+{% block title %}Settings · Then &amp; Now Research{% endblock %}
+
+{% block content %}
+
+<div class="page-head">
+    <div>
+        <h1>Settings</h1>
+        <p>Your default research settings and your password.</p>
+    </div>
+</div>
+
+{% if saved %}<div class="notice ok">Saved.</div>{% endif %}
+{% if request.args.pw == 'changed' %}<div class="notice ok">Password changed.</div>{% endif %}
+{% if request.args.pw == 'wrong' %}<div class="notice bad">Your current password was not correct.</div>{% endif %}
+{% if request.args.pw == 'invalid' %}<div class="notice bad">New passwords must match and have at least 8 characters.</div>{% endif %}
+
+<form class="card" method="post" action="{{ url_for('change_password') }}">
+    <h2>Change your password</h2>
+    <div class="inline" style="align-items: flex-end">
+        <div class="field" style="flex: 1; min-width: 160px">
+            <label for="current">Current password</label>
+            <input type="password" id="current" name="current" autocomplete="current-password" required>
+        </div>
+        <div class="field" style="flex: 1; min-width: 160px">
+            <label for="password">New password</label>
+            <input type="password" id="password" name="password" autocomplete="new-password" minlength="8" required>
+        </div>
+        <div class="field" style="flex: 1; min-width: 160px">
+            <label for="confirm">Repeat new password</label>
+            <input type="password" id="confirm" name="confirm" autocomplete="new-password" minlength="8" required>
+        </div>
+        <div class="field"><button class="btn" type="submit">Change password</button></div>
+    </div>
+</form>
+
+<div class="card">
+    <h2>System status</h2>
+    <table>
+        <tr>
+            <td><span class="status-dot {{ 'ok' if searxng_ok else 'bad' }}"></span>SearXNG</td>
+            <td>{{ 'Reachable' if searxng_ok else 'Not reachable — start it with docker compose up -d in your searxng folder' }}</td>
+        </tr>
+        <tr>
+            <td><span class="status-dot {{ 'ok' if faces_ok else 'warn' }}"></span>Face verification</td>
+            <td>{{ 'Models installed' if faces_ok else 'Models missing — run: python backend/setup_models.py (identity falls back to captions)' }}</td>
+        </tr>
+        <tr>
+            <td><span class="status-dot {{ 'ok' if llm_available else 'warn' }}"></span>AI script analysis</td>
+            <td>{{ 'Anthropic API key configured' if llm_available else 'Off — add ANTHROPIC_API_KEY to .env to enable (built-in rules are used)' }}</td>
+        </tr>
+        <tr>
+            <td><span class="status-dot ok"></span>Shared cache</td>
+            <td>{{ cache_stats.searches }} cached searches · {{ fingerprint_count }} image fingerprints</td>
+        </tr>
+    </table>
+</div>
+
+<form method="post" class="card">
+    <h2>Default research settings</h2>
+    {% include "_settings_form.html" %}
+    <button class="btn primary" type="submit">Save defaults</button>
+</form>
+
+<div class="card">
+    <h2>About the sources</h2>
+    <p class="small muted">
+        Every source is a separate module; if one is blocked or offline the others keep working and the
+        error is recorded in the project's query log. All sources currently run through your own SearXNG
+        instance — no paid API. Instagram, Facebook, X, Reddit, IMDb and news sites are reached through
+        their public pages indexed by Google Images (<code>site:</code> searches). Yahoo has no image engine
+        in SearXNG, so it is not offered.
+    </p>
+</div>
+
+{% endblock %}

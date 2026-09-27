@@ -1,0 +1,223 @@
+{% extends "base.html" %}
+
+{% block title %}{{ member.actor }} · {{ project.name }}{% endblock %}
+{% block page_class %}wide{% endblock %}
+
+{% set identity_badges = {
+    'verified': ('ok', 'Face match'),
+    'name_match': ('info', 'Name match'),
+    'uncertain': ('warn', 'Face unclear'),
+    'unverified': ('', 'Unverified'),
+    'rejected': ('bad', 'Wrong person')
+} %}
+
+{% macro card(c) %}
+{% set r = c.primary %}
+{% set badge = identity_badges.get(r.identity_status, ('', 'Unchecked')) %}
+<article class="image-card {{ 'is-hidden' if c.hidden }} {{ 'selected' if 'selected' in c.feedback }}"
+         data-result="{{ r.id }}" data-sources="{{ c.source_ids|join(',') }}">
+    <a class="thumb" href="{{ r.page_url or r.image_url }}" target="_blank" rel="noopener noreferrer">
+        <img src="{{ r.thumbnail_url }}" data-fallback="{{ r.thumbnail_url }}" alt="{{ r.title }}"
+             loading="lazy" referrerpolicy="no-referrer">
+    </a>
+    <div class="card-body">
+        <div class="card-title" title="{{ r.title }}">{{ r.title or site_of(r.page_url) }}</div>
+
+        <div class="card-meta">
+            <span class="badge {{ badge[0] }}" title="{{ r.identity_notes or '' }}">{{ badge[1] }}</span>
+            {% if r.width and r.height %}<span class="badge">{{ r.width }}×{{ r.height }}</span>{% endif %}
+            {% if c.hidden == 'too_small' %}<span class="badge bad">Too small</span>{% endif %}
+        </div>
+
+        <div class="found-on">
+            Found on:
+            {% for s in c.sources %}
+            <a href="{{ s.page_url }}" target="_blank" rel="noopener noreferrer"
+               title="{{ s.site }} — query: {{ s.query }}">{{ sources_by_id[s.source_id].name if s.source_id in sources_by_id else s.source_id }}</a>{{ ',' if not loop.last }}
+            {% endfor %}
+            <span class="muted">· {{ site_of(r.page_url) }}</span>
+        </div>
+
+        <div class="card-actions">
+            {% if r.page_url %}<a class="btn small" href="{{ r.page_url }}" target="_blank" rel="noopener noreferrer">View source</a>{% endif %}
+            {% if r.image_url %}<a class="btn small" href="{{ r.image_url }}" target="_blank" rel="noopener noreferrer">View image</a>{% endif %}
+        </div>
+
+        <div class="verdicts">
+            <button type="button" data-verdict="selected" class="{{ 'on' if 'selected' in c.feedback }}" title="I'm using this image">Use</button>
+            <button type="button" data-verdict="useful" class="{{ 'on' if 'useful' in c.feedback }}" title="Relevant result">Useful</button>
+            <button type="button" data-verdict="not_useful" class="{{ 'on' if 'not_useful' in c.feedback }}" title="Irrelevant result — helps improve the queries">Not useful</button>
+        </div>
+    </div>
+</article>
+{% endmacro %}
+
+{% block content %}
+
+<div class="page-head">
+    <div>
+        <h1>{{ project.name }}</h1>
+        <p>{{ cast|length }} {{ 'cast members' if project.mode == 'script' else 'people' }} ·
+           {{ totals.values()|sum }} unique candidates</p>
+    </div>
+    <div class="inline">
+        {% if project.mode == 'script' %}<a class="btn" href="{{ url_for('plan_page', project_id=project.id) }}">Research plan</a>{% endif %}
+        <a class="btn" href="{{ url_for('query_log', project_id=project.id) }}">Query log</a>
+        <form method="post" action="{{ url_for('delete_project', project_id=project.id) }}"
+              onsubmit="return confirm('Delete this project and all its results?')">
+            <button class="btn danger" type="submit">Delete</button>
+        </form>
+    </div>
+</div>
+
+{% if job %}
+<div class="notice">Research is still running — <a href="{{ url_for('job_page', job_id=job.id) }}">follow progress</a>. Results below may be incomplete.</div>
+{% endif %}
+
+<div class="results-layout">
+
+    <nav class="cast-nav" aria-label="Cast members">
+        {% for m in cast %}
+        <a href="{{ url_for('results_page', project_id=project.id, cast=m.id, group=group_by) }}"
+           class="keeps-filters {{ 'active' if m.id == member.id }}">
+            <span>{{ m.actor }}{% if m.character %}<span class="char">{{ m.character }}</span>{% endif %}</span>
+            <span class="count">{{ totals.get(m.id, 0) }}</span>
+        </a>
+        {% endfor %}
+    </nav>
+
+    <section>
+
+        <div class="page-head" style="margin-bottom: 12px">
+            <div>
+                <h2 style="font-size: 1.5rem; margin: 0">{{ member.actor }}</h2>
+                {% if member.character %}<p>as {{ member.character }}{% if project.production_title %} in {{ project.production_title }}{% endif %}</p>{% endif %}
+            </div>
+            <form method="post" action="{{ url_for('refresh_search', project_id=project.id) }}">
+                <input type="hidden" name="cast_member_id" value="{{ member.id }}">
+                <button class="btn" type="submit" title="Search again, ignoring cached results">Refresh {{ member.actor.split()[0] }}</button>
+            </form>
+        </div>
+
+        {% if added_intent %}
+        <div class="notice ok">Your search <b>{{ added_intent.label }}</b> was filed under <b>{{ member.actor }}</b> — results are in <a href="#intent-{{ added_intent.id }}">Manual Search</a> below.</div>
+        {% endif %}
+
+        <div class="toolbar toolbar-stacked">
+            {# WHY the image is needed (from the script's search intents) #}
+            <div class="nav-row">
+                <span class="nav-label" id="purpose-label">Image purpose</span>
+                <div class="filters" role="group" aria-labelledby="purpose-label">
+                    <button type="button" class="filter-chip purpose-chip active" data-purpose="all" aria-pressed="true">
+                        All <span class="chip-count">{{ purposes|sum(attribute='count') }}</span>
+                    </button>
+                    {% for p in purposes %}
+                    <button type="button" class="filter-chip purpose-chip {{ 'is-empty' if not p.count }}" data-purpose="{{ p.id }}" aria-pressed="false">
+                        {{ p.label }} <span class="chip-count">{{ p.count }}</span>
+                    </button>
+                    {% endfor %}
+                </div>
+            </div>
+
+            {# WHERE the image was found #}
+            <div class="nav-row">
+                <span class="nav-label" id="source-label">Source</span>
+                <div class="filters" role="group" aria-labelledby="source-label">
+                    <button type="button" class="filter-chip source-chip active" data-source="all" aria-pressed="true">
+                        All sources <span class="chip-count"></span>
+                    </button>
+                    {% for sid in source_order %}
+                    <button type="button" class="filter-chip source-chip" data-source="{{ sid }}" aria-pressed="false">
+                        {{ sources_by_id[sid].name }} <span class="chip-count"></span>
+                    </button>
+                    {% endfor %}
+                </div>
+            </div>
+
+            <div class="nav-row nav-row-tools">
+            <label class="check small"><input type="checkbox" id="show-hidden"> Show removed</label>
+            <span class="small muted">Group by
+                <a href="{{ url_for('results_page', project_id=project.id, cast=member.id, group='source') }}" class="keeps-filters {{ 'badge accent' if group_by == 'source' }}">source</a>
+                <a href="{{ url_for('results_page', project_id=project.id, cast=member.id, group='query') }}" class="keeps-filters {{ 'badge accent' if group_by == 'query' }}">query</a>
+            </span>
+            <form class="inline" method="post" action="{{ url_for('manual_search', project_id=project.id) }}" style="margin-left: auto">
+                <input type="hidden" name="cast_member_id" value="{{ member.id }}">
+                <input type="text" name="query" placeholder="Extra search, e.g. {{ member.actor }} wife" style="width: 260px"
+                       title="Filed under the person the search names; with no name, under {{ member.actor }}">
+                <button class="btn small primary" type="submit">Search</button>
+            </form>
+            </div>
+        </div>
+
+        {% for category, intents in categories %}
+        <div class="category" data-purpose="{{ category }}">
+            <h2>{{ category_label(category) }}</h2>
+
+            {% for intent in intents %}
+            {% set intent_cards = cards.get(intent.id, []) %}
+            {% set n = counts.get(intent.id, {}) %}
+            <div class="intent-results" id="intent-{{ intent.id }}">
+                <div class="intent-head">
+                    <h3>{{ intent.label }}</h3>
+                    <span class="muted small">{{ intent.goal }}</span>
+                    {% if n %}
+                    <span class="funnel" title="raw results → after identity check → after size check → unique photographs">
+                        {{ n.raw }} found → {{ n.identity_ok }} right person → {{ n.sized_ok }} large enough → <b>{{ n.unique_count }} unique</b>
+                    </span>
+                    {% endif %}
+                    <form method="post" action="{{ url_for('refresh_search', project_id=project.id) }}">
+                        <input type="hidden" name="intent_id" value="{{ intent.id }}">
+                        <button class="btn small" type="submit">Refresh</button>
+                    </form>
+                </div>
+
+                {% if intent.accepted %}
+                <div class="used-queries">
+                    Queries: {% for q in intent.accepted if q.enabled %}<code>{{ q.text }}</code> {% endfor %}
+                </div>
+                {% endif %}
+
+                {# Shown by the filters when this topic has photos, but none match. #}
+                <div class="empty filter-empty hidden"></div>
+
+                {% if not intent_cards %}
+                <div class="empty">{{ 'No results yet.' if not n else 'No valid candidates for this topic.' }}</div>
+
+                {% elif group_by == 'query' %}
+                    {% for q in intent.accepted if q.enabled %}
+                    {% set qcards = intent_cards|selectattr('primary.query_text', 'equalto', q.text)|list %}
+                    {% if qcards %}
+                    <div class="source-block">
+                        <div class="source-group-title">{{ q.text }} · <span class="block-count">{{ qcards|rejectattr('hidden')|list|length }}</span></div>
+                        <div class="image-grid">{% for c in qcards %}{{ card(c) }}{% endfor %}</div>
+                    </div>
+                    {% endif %}
+                    {% endfor %}
+
+                {% else %}
+                    {% for sid in source_order %}
+                    {% set scards = intent_cards|selectattr('primary.source_id', 'equalto', sid)|list %}
+                    {% if scards %}
+                    <div class="source-block" data-source="{{ sid }}">
+                        <div class="source-group-title">{{ sources_by_id[sid].name }} · <span class="block-count">{{ scards|rejectattr('hidden')|list|length }}</span></div>
+                        <div class="image-grid">{% for c in scards %}{{ card(c) }}{% endfor %}</div>
+                    </div>
+                    {% endif %}
+                    {% endfor %}
+                    {% set other = intent_cards|rejectattr('primary.source_id', 'in', source_order)|list %}
+                    {% if other %}
+                    <div class="source-block">
+                        <div class="source-group-title">Sources no longer selected · <span class="block-count">{{ other|rejectattr('hidden')|list|length }}</span></div>
+                        <div class="image-grid">{% for c in other %}{{ card(c) }}{% endfor %}</div>
+                    </div>
+                    {% endif %}
+                {% endif %}
+            </div>
+            {% endfor %}
+        </div>
+        {% endfor %}
+
+    </section>
+</div>
+
+{% endblock %}

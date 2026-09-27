@@ -1,0 +1,146 @@
+{% extends "base.html" %}
+
+{% block title %}{{ project.name }} · Research plan{% endblock %}
+
+{% block content %}
+
+<form method="post" action="{{ url_for('save_plan', project_id=project.id) }}">
+
+<div class="page-head">
+    <div>
+        <h1>{{ project.name }}</h1>
+        <p>Research plan — review what will be searched. Untick anything you don't need.</p>
+    </div>
+    <div class="inline">
+        {% if project.status == 'ready' %}
+        <a class="btn" href="{{ url_for('results_page', project_id=project.id) }}">View results</a>
+        {% endif %}
+        <a class="btn" href="{{ url_for('query_log', project_id=project.id) }}">Query log</a>
+    </div>
+</div>
+
+{% if job %}
+<div class="notice">Research is running — <a href="{{ url_for('job_page', job_id=job.id) }}">follow progress</a>.</div>
+{% endif %}
+
+{% if found is not none and found == '0' %}
+<div class="notice warn">No cast headings were recognised. Headings should look like <code>ACTOR NAME as CHARACTER</code>, <code>ACTOR NAME — Character</code> or <code>Actor Name (Character)</code>, each on its own line.</div>
+{% endif %}
+
+<div class="stat-row">
+    <div class="stat"><b>{{ cast|length }}</b><span>cast members found</span></div>
+    <div class="stat"><b>{{ cast|map(attribute='intents')|map('length')|sum }}</b><span>visual research topics</span></div>
+    <div class="stat"><b>{{ query_count }}</b><span>search queries</span></div>
+    <div class="stat"><b>{{ request_count }}</b><span>source searches (before cache)</span></div>
+</div>
+
+<div class="card">
+    <div class="grid-2">
+        <div class="field">
+            <label for="production_title">Show / movie</label>
+            <input type="text" id="production_title" name="production_title" value="{{ project.production_title or '' }}">
+            <p class="help">
+                Detected from the script{% if project.years %} ({{ project.years|join('–') }}){% endif %}.
+                Change it and press “Re-analyse” to rebuild the plan.
+            </p>
+        </div>
+        <div class="field">
+            <label for="name">Project name</label>
+            <input type="text" id="name" name="name" value="{{ project.name }}">
+        </div>
+    </div>
+
+    <details>
+        <summary><b>Research settings</b> <span class="muted small">— {{ settings.images_per_source }} images per source ·
+            {{ settings.sources|selectattr('enabled')|list|length }} sources ·
+            identity {{ 'on' if settings.identity else 'off' }} · duplicates {{ 'on' if settings.dedupe else 'off' }}</span></summary>
+        <div style="margin-top: 16px">
+            {% include "_settings_form.html" %}
+        </div>
+    </details>
+</div>
+
+{% for member in cast %}
+<details class="card cast-block" {{ 'open' if loop.index <= 2 }}>
+    <summary>
+        <span class="num">{{ '%02d' % loop.index }}</span>
+        <input type="checkbox" name="cast_{{ member.id }}" {{ 'checked' if member.enabled }} aria-label="Research {{ member.actor }}" onclick="event.stopPropagation()">
+        <h3>{{ member.actor }}{% if member.character %} <span class="muted">as {{ member.character }}</span>{% endif %}</h3>
+        <span class="badge {{ 'accent' if member.notes.analyzer == 'ai' else '' }}">{{ 'AI analysis' if member.notes.analyzer == 'ai' else 'rules' }}</span>
+        <span class="small muted">{{ member.intents|length }} topics</span>
+    </summary>
+
+    <div class="cast-body">
+
+        {% if member.notes.analyzer_error %}
+        <div class="notice warn small">AI analysis unavailable ({{ member.notes.analyzer_error }}); built-in rules were used.</div>
+        {% endif %}
+
+        {% for intent in member.intents %}
+        <div class="intent {{ '' if intent.enabled else 'off' }}">
+            <div>
+                <label class="check">
+                    <input type="checkbox" name="intent_{{ intent.id }}" {{ 'checked' if intent.enabled }}>
+                    <span class="intent-cat">{{ intent.category_label }}</span>
+                </label>
+            </div>
+            <div>
+                <div class="intent-goal">{{ intent.goal }}</div>
+                {% if intent.evidence %}
+                <div class="intent-evidence">“{{ intent.evidence|truncate(220) }}”</div>
+                {% endif %}
+
+                <div class="query-list">
+                    {% for query in intent.accepted %}
+                    <label class="query-chip" title="{{ query.template_id }}">
+                        <input type="checkbox" name="query_{{ query.id }}" {{ 'checked' if query.enabled }}>
+                        {{ query.text }}
+                    </label>
+                    {% else %}
+                    <span class="badge warn">No valid query — add one below</span>
+                    {% endfor %}
+                </div>
+
+                {% if intent.rejected %}
+                <details>
+                    <summary class="small muted">{{ intent.rejected|length }} rejected by the query validator</summary>
+                    <ul class="rejected-list">
+                        {% for query in intent.rejected %}
+                        <li><code>{{ query.text }}</code> — {{ query.reasons }}</li>
+                        {% endfor %}
+                    </ul>
+                </details>
+                {% endif %}
+
+                <div class="add-query">
+                    <input type="text" name="custom_{{ intent.id }}" placeholder="Add your own query for this topic">
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+
+        {% if member.notes.no_visual %}
+        <details style="margin-top: 10px">
+            <summary class="small muted">{{ member.notes.no_visual|length }} sentences had no visual subject (storytelling)</summary>
+            <ul class="small muted">
+                {% for sentence in member.notes.no_visual %}<li>{{ sentence }}</li>{% endfor %}
+            </ul>
+        </details>
+        {% endif %}
+    </div>
+</details>
+{% endfor %}
+
+<div class="card inline" style="justify-content: space-between">
+    <label class="check"><input type="checkbox" name="refresh"> Fresh search (ignore cached results)</label>
+    <div class="inline">
+        <button class="btn" type="submit" name="action" value="save">Save</button>
+        <button class="btn" type="submit" name="action" value="reanalyze"
+                onclick="return confirm('Rebuild the plan from the script? Manual changes to topics and queries are lost.')">Re-analyse</button>
+        <button class="btn primary big" type="submit" name="action" value="start" {{ 'disabled' if not cast }}>Start research</button>
+    </div>
+</div>
+
+</form>
+
+{% endblock %}

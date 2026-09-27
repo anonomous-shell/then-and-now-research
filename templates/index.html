@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+
+{% block content %}
+
+<div class="page-head">
+    <div>
+        <h1>Projects</h1>
+        <p>Every project, script and search is shared with the whole team.</p>
+    </div>
+    <div class="inline">
+        <a class="btn" href="{{ url_for('new_project', mode='manual') }}">Manual search</a>
+        <a class="btn primary" href="{{ url_for('new_project') }}">New script project</a>
+    </div>
+</div>
+
+{% if projects %}
+<div class="project-list">
+    {% for project in projects %}
+    <a class="project-row" href="{{ url_for('project_page', project_id=project.id) }}">
+        <div>
+            <div class="name">{{ project.name }}</div>
+            <div class="small muted">
+                {{ 'Script research' if project.mode == 'script' else 'Manual search' }}
+                · {{ project.created_at[:10] }}{% if project.created_by %} · {{ project.created_by }}{% endif %}
+            </div>
+        </div>
+        <span class="small muted">{{ project.cast_count }} {{ 'cast members' if project.mode == 'script' else 'people' }}</span>
+        <span class="small muted">{{ project.result_count }} candidates</span>
+        <span class="badge {{ 'ok' if project.status == 'ready' else 'info' }}">{{ project.status }}</span>
+    </a>
+    {% endfor %}
+</div>
+{% else %}
+<div class="empty">No projects yet. Start with a script, or run a quick manual search.</div>
+{% endif %}
+
+{% endblock %}

@@ -1,0 +1,16 @@
+venv/
+.env
+.env.*
+!.env.example
+data/
+models/
+uploads/
+results/
+tests/
+deploy/
+__pycache__/
+*.pyc
+*.pdf
+*.json
+!railway.json
+extracted_script.txt

@@ -1,0 +1,9 @@
+flask
+python-dotenv
+pymupdf
+requests
+pillow
+numpy
+opencv-python-headless
+anthropic
+gunicorn

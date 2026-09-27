@@ -1,0 +1,92 @@
+{# Research settings shared by New Project, the plan page and Settings.
+   Needs: settings, source_rows #}
+
+<div class="grid-2">
+
+    <div>
+        <div class="field">
+            <label for="images_per_source">Images per source</label>
+            <div class="inline">
+                <input type="number" id="images_per_source" name="images_per_source"
+                       min="1" max="200" value="{{ settings.images_per_source }}" required>
+                <span class="muted small">per source, for every search query</span>
+            </div>
+            <p class="help">
+                With 20 and 5 sources, each query asks each source for 20 results (up to 100).
+                Everything that survives identity and duplicate checks is shown — nothing is cut to 20.
+            </p>
+        </div>
+
+        <div class="field">
+            <label>Filters</label>
+            <label class="check"><input type="checkbox" name="identity" {{ 'checked' if settings.identity }}> Identity verification (remove the wrong person)</label>
+            <label class="check"><input type="checkbox" name="dedupe" {{ 'checked' if settings.dedupe }}> Duplicate detection (same photo shown once)</label>
+            <label class="check"><input type="checkbox" name="min_size" {{ 'checked' if settings.min_size }}> Hide technically tiny images</label>
+            <div class="inline" style="margin: 6px 0 0 24px">
+                <span class="small muted">Minimum</span>
+                <input type="number" name="min_width" min="0" max="4000" value="{{ settings.min_width }}" aria-label="Minimum width"> ×
+                <input type="number" name="min_height" min="0" max="4000" value="{{ settings.min_height }}" aria-label="Minimum height">
+                <span class="small muted">px</span>
+            </div>
+            <p class="help">Images are never judged on looks, lighting, text or watermarks — only on being the right person and not tiny.</p>
+        </div>
+
+        <div class="field">
+            <label>Script analysis</label>
+            <div class="inline">
+                <label class="check"><input type="radio" name="analyzer" value="rules" {{ 'checked' if settings.analyzer == 'rules' }}> Built-in rules (free)</label>
+                <label class="check" title="{{ '' if llm_available else 'Set ANTHROPIC_API_KEY in .env to enable' }}">
+                    <input type="radio" name="analyzer" value="ai" {{ 'checked' if settings.analyzer == 'ai' }} {{ '' if llm_available else 'disabled' }}>
+                    AI (Claude){{ '' if llm_available else ' — no API key' }}
+                </label>
+            </div>
+            <p class="help">AI reads each cast section more accurately; queries are still built from the template library and validated.</p>
+        </div>
+
+        <div class="field inline">
+            <div>
+                <label for="queries_per_intent">Query variations</label>
+                <input type="number" id="queries_per_intent" name="queries_per_intent" min="1" max="8" value="{{ settings.queries_per_intent }}">
+            </div>
+            <div>
+                <label for="cache_days">Reuse cached searches (days)</label>
+                <input type="number" id="cache_days" name="cache_days" min="0" max="365" value="{{ settings.cache_days }}">
+            </div>
+            <div>
+                <label for="reference_year">"Now" year</label>
+                <input type="number" id="reference_year" name="reference_year" min="1990" max="2100" value="{{ settings.reference_year }}">
+            </div>
+        </div>
+
+        <label class="check"><input type="checkbox" name="use_exclusions" {{ 'checked' if settings.use_exclusions }}> Exclude "then and now" / fan-art terms in queries where the engine supports it</label>
+    </div>
+
+    <div>
+        <div class="field">
+            <label>Sources &amp; priority</label>
+            <p class="help" style="margin-bottom: 8px">Tick to search, drag or use the arrows to set the order. Priority decides the order sources are searched and shown — it never hides the others.</p>
+
+            <input type="hidden" name="source_order" id="source_order">
+
+            <ul class="source-list" data-order-input="source_order">
+                {% for row in source_rows %}
+                <li data-source="{{ row.source.id }}">
+                    <span class="rank">{{ loop.index }}</span>
+                    <span class="handle" aria-hidden="true">⋮⋮</span>
+                    <input type="checkbox" name="source_{{ row.source.id }}" {{ 'checked' if row.enabled }} aria-label="Search {{ row.source.name }}">
+                    <span class="source-name">
+                        {{ row.source.name }}
+                        {% if row.source.note %}<span class="source-note"> — {{ row.source.note }}</span>{% endif %}
+                        {% if row.available == false %}<span class="badge warn">off in SearXNG</span>{% endif %}
+                    </span>
+                    <span class="arrows">
+                        <button type="button" data-move="up" aria-label="Move up">↑</button>
+                        <button type="button" data-move="down" aria-label="Move down">↓</button>
+                    </span>
+                </li>
+                {% endfor %}
+            </ul>
+        </div>
+    </div>
+
+</div>

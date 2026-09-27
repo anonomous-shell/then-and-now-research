@@ -1,0 +1,16 @@
+venv/
+.env
+__pycache__/
+*.pyc
+data/
+models/
+uploads/
+results/
+
+# Scripts and old experiment outputs stay private (never pushed to GitHub).
+*.pdf
+cast.json
+image_results.json
+structured_script.json
+extracted_script.txt
+.env.serper-backup

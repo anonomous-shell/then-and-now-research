@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+
+{% block title %}Query log · {{ project.name }}{% endblock %}
+{% block page_class %}wide{% endblock %}
+
+{% block content %}
+
+<div class="page-head">
+    <div>
+        <h1>Query log</h1>
+        <p>{{ project.name }} — every search that was sent (or reused from the cache), so poor results can be traced back to the query.</p>
+    </div>
+    <a class="btn" href="{{ url_for('project_page', project_id=project.id) }}">Back to project</a>
+</div>
+
+<div class="card">
+    <h2>Searches ({{ runs|length }})</h2>
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>When</th>
+                    <th>Cast</th>
+                    <th>Category</th>
+                    <th>Intent</th>
+                    <th>Query</th>
+                    <th>Source</th>
+                    <th>Sent as</th>
+                    <th class="num">Asked</th>
+                    <th class="num">Got</th>
+                    <th>Cache</th>
+                    <th>Error</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for run in runs %}
+                <tr>
+                    <td class="nowrap small muted">{{ run.created_at[:16].replace('T', ' ') }}{% if run.created_by %}<br>{{ run.created_by }}{% endif %}</td>
+                    <td class="nowrap">{{ run.actor }}</td>
+                    <td class="nowrap">{{ category_label(run.category) }}</td>
+                    <td class="small" title="{{ run.goal }}">{{ run.intent_label }}</td>
+                    <td class="mono">{{ run.query_text }}<br><span class="muted small">{{ run.template_id }}</span></td>
+                    <td class="nowrap">{{ sources_by_id[run.source_id].name if run.source_id in sources_by_id else run.source_id }}</td>
+                    <td class="mono small muted">{{ run.adapted_query }}</td>
+                    <td class="num">{{ run.requested }}</td>
+                    <td class="num">{{ run.returned }}</td>
+                    <td>{% if run.from_cache %}<span class="badge info">cached</span>{% else %}<span class="badge">live</span>{% endif %}</td>
+                    <td class="small" style="color: var(--bad)">{{ run.error or '' }}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="11" class="muted">Nothing searched yet.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="card">
+    <h2>Queries rejected by the validator ({{ rejected|length }})</h2>
+    <div class="table-wrap">
+        <table>
+            <thead><tr><th>Cast</th><th>Category</th><th>Intent</th><th>Query</th><th>Why</th></tr></thead>
+            <tbody>
+                {% for q in rejected %}
+                <tr>
+                    <td class="nowrap">{{ q.actor }}</td>
+                    <td class="nowrap">{{ category_label(q.category) }}</td>
+                    <td class="small">{{ q.label }}</td>
+                    <td class="mono">{{ q.text }}</td>
+                    <td class="small">{{ q.reasons }}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="5" class="muted">None.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+{% endblock %}

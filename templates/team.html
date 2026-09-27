@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+
+{% block title %}Team · Then &amp; Now Research{% endblock %}
+
+{% block content %}
+
+<div class="page-head">
+    <div>
+        <h1>Team</h1>
+        <p>Give each editor their own name and password. Send them the site address and their login.</p>
+    </div>
+</div>
+
+{% if message %}<div class="notice ok">{{ message }}</div>{% endif %}
+{% if error %}<div class="notice bad">{{ error }}</div>{% endif %}
+
+<form class="card" method="post">
+    <h2>Add an editor</h2>
+    <input type="hidden" name="action" value="add">
+    <div class="inline" style="align-items: flex-end">
+        <div class="field" style="flex: 1; min-width: 180px">
+            <label for="new-name">Name</label>
+            <input type="text" id="new-name" name="name" maxlength="60" required>
+        </div>
+        <div class="field" style="flex: 1; min-width: 180px">
+            <label for="new-password">Password <span class="muted">(8+ characters)</span></label>
+            <input type="text" id="new-password" name="password" minlength="8" autocomplete="off" required>
+        </div>
+        <div class="field">
+            <label class="check"><input type="checkbox" name="is_admin"> Admin</label>
+        </div>
+        <div class="field"><button class="btn primary" type="submit">Add editor</button></div>
+    </div>
+</form>
+
+<div class="card">
+    <h2>Editors</h2>
+    <div class="table-wrap">
+        <table>
+            <thead><tr><th>Name</th><th>Role</th><th>Status</th><th>Reset password</th><th></th></tr></thead>
+            <tbody>
+                {% for e in editors %}
+                <tr>
+                    <td><b>{{ e.name }}</b>{% if e.name == editor %} <span class="muted small">(you)</span>{% endif %}</td>
+                    <td>{{ 'Admin' if e.is_admin else 'Editor' }}</td>
+                    <td>
+                        {% if not e.password_hash %}<span class="badge warn">No password yet</span>
+                        {% elif e.active %}<span class="badge ok">Active</span>
+                        {% else %}<span class="badge bad">No access</span>{% endif %}
+                    </td>
+                    <td>
+                        <form method="post" class="inline">
+                            <input type="hidden" name="action" value="reset">
+                            <input type="hidden" name="name" value="{{ e.name }}">
+                            <input type="text" name="password" minlength="8" placeholder="New password" autocomplete="off" required style="width: 160px">
+                            <button class="btn small" type="submit">Set</button>
+                        </form>
+                    </td>
+                    <td>
+                        <form method="post" class="inline">
+                            <input type="hidden" name="name" value="{{ e.name }}">
+                            {% if e.active %}
+                            <button class="btn small danger" name="action" value="deactivate" type="submit">Remove access</button>
+                            {% else %}
+                            <button class="btn small" name="action" value="activate" type="submit">Restore access</button>
+                            {% endif %}
+                            {% if e.is_admin %}
+                            <button class="btn small" name="action" value="remove_admin" type="submit">Make editor</button>
+                            {% else %}
+                            <button class="btn small" name="action" value="make_admin" type="submit">Make admin</button>
+                            {% endif %}
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <p class="help">Removing access signs the editor out immediately. Their projects and research stay.</p>
+</div>
+
+{% endblock %}
