@@ -40,7 +40,7 @@
     <table>
         <tr>
             <td><span class="status-dot {{ 'ok' if searxng_ok else 'bad' }}"></span>SearXNG</td>
-            <td>{{ 'Reachable' if searxng_ok else 'Not reachable — start it with docker compose up -d in your searxng folder' }}</td>
+            <td>{{ 'Reachable' if searxng_ok else searxng_problem }}</td>
         </tr>
         <tr>
             <td><span class="status-dot {{ 'ok' if faces_ok else 'warn' }}"></span>Face verification</td>

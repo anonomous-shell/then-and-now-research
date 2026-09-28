@@ -71,6 +71,24 @@ class Sources(unittest.TestCase):
         self.assertEqual(parse_resolution("2000�1125"), (2000, 1125))
         self.assertEqual(parse_resolution("281×420"), (281, 420))
 
+    def test_unreachable_message_says_what_to_fix(self):
+
+        from search import searxng_client as client
+
+        saved = client.HOSTED, client.SEARXNG_URL
+
+        try:
+            client.HOSTED, client.SEARXNG_URL = True, "http://localhost:8080/search"
+            self.assertIn("add the variable SEARXNG_URL", client.unreachable_reason())
+
+            client.SEARXNG_URL = "http://searxng.railway.internal:8080/search"
+            self.assertIn("named exactly 'searxng'", client.unreachable_reason())
+
+            client.HOSTED, client.SEARXNG_URL = False, "http://localhost:8080/search"
+            self.assertIn("Start Docker Desktop", client.unreachable_reason())
+        finally:
+            client.HOSTED, client.SEARXNG_URL = saved
+
     def test_site_names(self):
         self.assertEqual(get_source_site("https://uk.pinterest.com/pin/1"), "Pinterest")
         self.assertEqual(get_source_site("https://m.imdb.com/name/nm1"), "IMDb")

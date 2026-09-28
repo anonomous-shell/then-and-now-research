@@ -25,7 +25,7 @@ import projects
 from config import BASE_DIR, HOST, PORT, SECRET_KEY, SECURE_COOKIES, UPLOAD_DIR, llm_available
 from parser.script_parser import extract_text_from_pdf
 from research.query_templates import CATEGORIES, category_label
-from search.searxng_client import instance_engines
+from search.searxng_client import instance_engines, unreachable_reason
 from search.sources import SOURCES, SOURCES_BY_ID, get_source_site
 from verification import face
 from verification.duplicate_detection import normalize_url
@@ -928,6 +928,7 @@ def settings_page():
         settings=settings,
         source_rows=settings_context(settings),
         searxng_ok=engines is not None,
+        searxng_problem=None if engines is not None else unreachable_reason(),
         faces_ok=face.available(),
         cache_stats=cache_stats,
         fingerprint_count=fingerprint_count,

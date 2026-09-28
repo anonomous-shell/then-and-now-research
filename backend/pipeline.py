@@ -19,7 +19,7 @@ from config import CURRENT_CACHE_DAYS
 from projects import get_project
 from research.query_templates import CATEGORIES
 from search import cache
-from search.searxng_client import EngineBlocked, SearxngUnavailable, instance_engines
+from search.searxng_client import EngineBlocked, SearxngUnavailable, instance_engines, unreachable_reason
 from search.sources import enabled_sources, get_source_site
 from verification import face, fingerprints, identity
 from verification.duplicate_detection import group_duplicates, normalize_url
@@ -286,9 +286,8 @@ def search_phase(job_id, project, scope, sources, refresh):
         # and cached, so a retry picks up where this run stopped.
         if state["offline"]:
             raise SearxngUnavailable(
-                f"{state['offline']} — it stopped responding after {done} of {total} searches. "
-                "Start Docker Desktop / SearXNG, then press Retry: finished searches are "
-                "reused from the cache."
+                f"SearXNG stopped responding after {done} of {total} searches. "
+                f"{unreachable_reason()} Finished searches are reused from the cache on Retry."
             )
 
     finally:
@@ -507,10 +506,7 @@ def run_job(job_id, cast_member_ids=None, intent_ids=None):
             raise RuntimeError("Nothing to search: no enabled queries")
 
         if instance_engines(max_age=0) is None:
-            raise SearxngUnavailable(
-                "SearXNG is not reachable. Start Docker Desktop (and the SearXNG "
-                "container), then press Retry."
-            )
+            raise SearxngUnavailable(unreachable_reason())
 
         # A new run replaces the previous results of the same intents.
         intent_scope = sorted({intent["id"] for _, intent, _ in scope})

@@ -13,7 +13,7 @@ from urllib.parse import urljoin
 
 import requests
 
-from config import ENGINE_MIN_INTERVAL, SEARXNG_TIMEOUT, SEARXNG_URL
+from config import ENGINE_MIN_INTERVAL, HOSTED, SEARXNG_TIMEOUT, SEARXNG_URL
 
 
 # Messages SearXNG reports when an engine blocks or suspends us.
@@ -204,13 +204,13 @@ def search_engine(engine, query, count, paging=True):
 # INSTANCE INFORMATION
 # --------------------------------------------------
 
-_config_cache = {"at": 0, "engines": None}
+_config_cache = {"at": 0, "engines": None, "error": None}
 
 
 def instance_engines(max_age=300):
     """
     {engine_name: {"enabled": bool, "paging": bool}} from /config,
-    or None when SearXNG cannot be reached.
+    or None when SearXNG cannot be reached (see unreachable_reason()).
     """
 
     if _config_cache["engines"] is not None and time.time() - _config_cache["at"] < max_age:
@@ -220,7 +220,8 @@ def instance_engines(max_age=300):
         response = requests.get(urljoin(SEARXNG_URL, "/config"), timeout=5)
         response.raise_for_status()
         config = response.json()
-    except (requests.RequestException, ValueError):
+    except (requests.RequestException, ValueError) as error:
+        _config_cache["error"] = str(error)
         return None
 
     engines = {
@@ -231,6 +232,35 @@ def instance_engines(max_age=300):
         for engine in config.get("engines", [])
     }
 
-    _config_cache.update(at=time.time(), engines=engines)
+    _config_cache.update(at=time.time(), engines=engines, error=None)
 
     return engines
+
+
+def unreachable_reason():
+    """
+    Why SearXNG can't be reached, in words an editor can act on: which
+    address was tried, and what to check where the app is running.
+    """
+
+    local_address = "localhost" in SEARXNG_URL or "127.0.0.1" in SEARXNG_URL
+
+    if HOSTED and local_address:
+        return (
+            f"SearXNG is not reachable: the app is looking for it at {SEARXNG_URL}, which only "
+            "exists on a PC. In Railway, add the variable SEARXNG_URL = "
+            "http://searxng.railway.internal:8080/search to the app service, then redeploy."
+        )
+
+    if HOSTED:
+        return (
+            f"SearXNG is not reachable at {SEARXNG_URL}. In Railway, check that the SearXNG "
+            "service is named exactly 'searxng', shows Online, and was built from the "
+            "/deploy/searxng root directory. Technical detail: "
+            f"{(_config_cache.get('error') or 'no response')[:200]}"
+        )
+
+    return (
+        f"SearXNG is not reachable at {SEARXNG_URL}. Start Docker Desktop (and the SearXNG "
+        "container), then press Retry."
+    )
