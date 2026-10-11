@@ -99,7 +99,8 @@ def recover_interrupted_jobs():
     """Jobs that were running when the server stopped can never finish."""
 
     db.execute(
-        "UPDATE jobs SET status = 'failed', message = 'Interrupted: the server restarted', "
+        "UPDATE jobs SET status = 'failed', phase = 'Failed', "
+        "message = 'Interrupted: the server restarted. Press Retry; finished searches are reused.', "
         "finished_at = ? WHERE status IN ('queued', 'running')",
         (db.now(),)
     )
