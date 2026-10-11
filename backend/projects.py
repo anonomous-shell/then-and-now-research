@@ -17,11 +17,15 @@ from config import (
 from parser.section_parser import extract_sections
 from research.entity_extractor import extract_production
 from research.query_generator import generate_queries
-from research.query_templates import CATEGORIES
+from research.query_templates import CATEGORIES, THEN_NOW_CATEGORIES
 from research.research_tasks import build_research_tasks
+from research.then_now import build_then_now_tasks
 from research.query_validator import fold
 from research.visual_intent import manual_intent, playable_character
 from search.sources import default_source_settings, normalise_source_settings
+
+
+RESEARCH_MODES = ("detailed", "then_now")
 
 
 # --------------------------------------------------
@@ -128,12 +132,24 @@ def save_editor_settings(editor, settings):
 # PROJECTS
 # --------------------------------------------------
 
-def create_project(name, mode, settings, editor, script_text=None):
+def create_project(name, mode, settings, editor, script_text=None, research_mode="detailed"):
+    """
+    `mode` is how the project was started (script | manual);
+    `research_mode` is the research workflow (detailed | then_now),
+    stored explicitly and never changed afterwards.
+    """
+
+    if research_mode not in RESEARCH_MODES:
+        raise ValueError(f"unknown research mode: {research_mode}")
+
+    if research_mode == "then_now" and mode != "script":
+        raise ValueError("Then & Now Research projects start from a script")
 
     return db.insert(
         "projects",
         name=name.strip() or "Untitled project",
         mode=mode,
+        research_mode=research_mode,
         created_by=editor,
         created_at=db.now(),
         settings_json=db.dumps(settings),
@@ -160,17 +176,30 @@ def update_settings(project_id, settings):
     db.execute("UPDATE projects SET settings_json = ? WHERE id = ?", (db.dumps(settings), project_id))
 
 
-def list_projects():
+def list_projects(research_modes=None):
+    """Projects, newest first; only the given research modes when listed."""
+
+    where, params = "", ()
+
+    if research_modes is not None:
+
+        if not research_modes:
+            return []
+
+        where = f"WHERE p.research_mode IN ({','.join('?' for _ in research_modes)})"
+        params = tuple(research_modes)
 
     return db.query(
-        """
+        f"""
         SELECT p.*,
             (SELECT COUNT(*) FROM cast_members c WHERE c.project_id = p.id) AS cast_count,
             (SELECT COUNT(*) FROM results r
                 WHERE r.project_id = p.id AND r.is_primary = 1 AND r.hidden_reason IS NULL) AS result_count
         FROM projects p
+        {where}
         ORDER BY p.id DESC
-        """
+        """,
+        params
     )
 
 
@@ -283,9 +312,12 @@ def analyze_script(project_id, text):
 
     stats = template_stats()
 
+    # The project's stored mode picks the planner; the two never mix.
+    planner = build_then_now_tasks if project["research_mode"] == "then_now" else build_research_tasks
+
     for position, person in enumerate(sections):
 
-        plan = build_research_tasks(
+        plan = planner(
             person["actor"],
             person["character"],
             person["section"],
@@ -474,6 +506,46 @@ def add_custom_query(intent_id, text):
         "queries", intent_id=intent_id, position=position, text=text,
         template_id="editor.custom", status="accepted", reasons="", enabled=1
     )
+
+
+def add_then_now_search(project_id, cast_member_id, category, text):
+    """
+    Then & Now mode's extra search: the editor's query joins the Then or
+    Now research of the cast member being viewed, so results stay in the
+    two categories. The actor's name is added when the query lacks it.
+    Returns the intent id, or None when nothing can be added.
+    """
+
+    if category not in THEN_NOW_CATEGORIES:
+        raise ValueError(f"not a Then & Now category: {category}")
+
+    row = db.query_one(
+        """
+        SELECT i.id, c.actor FROM intents i JOIN cast_members c ON c.id = i.cast_member_id
+        WHERE c.project_id = ? AND c.id = ? AND i.category = ?
+        ORDER BY i.position LIMIT 1
+        """,
+        (project_id, cast_member_id, category)
+    )
+
+    text = re.sub(r"\s+", " ", text or "").strip()
+
+    if not row or not text:
+        return None
+
+    if f" {fold(row['actor'])} " not in f" {fold(text)} ":
+        text = f"{row['actor']} {text}"
+
+    existing = db.query_one(
+        "SELECT id FROM queries WHERE intent_id = ? AND lower(text) = lower(?)", (row["id"], text)
+    )
+
+    if existing:
+        db.execute("UPDATE queries SET enabled = 1, status = 'accepted' WHERE id = ?", (existing["id"],))
+    else:
+        add_custom_query(row["id"], text)
+
+    return row["id"]
 
 
 # --------------------------------------------------

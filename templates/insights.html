@@ -7,7 +7,7 @@
 <div class="page-head">
     <div>
         <h1>Query insights</h1>
-        <p>Which query formats produce images editors actually use — per category and source, across every project.</p>
+        <p>Which query formats produce images editors actually use — per research type, category and source, across every project you can open.</p>
     </div>
 </div>
 
@@ -21,6 +21,7 @@
         <table>
             <thead>
                 <tr>
+                    <th>Research type</th>
                     <th>Category</th>
                     <th>Query format</th>
                     <th>Source</th>
@@ -34,6 +35,7 @@
             <tbody>
                 {% for row in table %}
                 <tr>
+                    <td class="nowrap">{{ research_mode_names.get(row.research_mode, row.research_mode) }}</td>
                     <td class="nowrap">{{ category_label(row.category) if row.category else '' }}</td>
                     <td class="mono">{{ row.template_id }}</td>
                     <td class="nowrap">{{ sources_by_id[row.source_id].name if row.source_id in sources_by_id else row.source_id }}</td>
@@ -44,7 +46,7 @@
                     <td class="num">{{ '%d%%'|format(row.useful_rate * 100) if row.useful_rate is not none else '—' }}</td>
                 </tr>
                 {% else %}
-                <tr><td colspan="8" class="muted">No research yet.</td></tr>
+                <tr><td colspan="9" class="muted">No research yet.</td></tr>
                 {% endfor %}
             </tbody>
         </table>

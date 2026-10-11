@@ -1,11 +1,24 @@
 {# Research settings shared by New Project, the plan page and Settings.
-   Needs: settings, source_rows #}
+   Needs: settings, source_rows; optional research_mode ('then_now'
+   explains the Then & Now meaning of the counts). #}
 
 <div class="grid-2">
 
     <div>
         <div class="field">
             <label for="images_per_source">Images per source</label>
+            {% if research_mode == 'then_now' %}
+            <div class="inline">
+                <input type="number" id="images_per_source" name="images_per_source"
+                       min="1" max="200" value="{{ settings.images_per_source }}" required>
+                <span class="muted small">per source, for Then and for Now, per cast member</span>
+            </div>
+            <p class="help">
+                With 5 and 3 sources, each cast member gets up to 15 Then and 15 Now candidates before identity
+                and duplicate checks. Query variations are only searched when the first ones fall short.
+                It is a target: if a source has fewer photos, nothing is made up.
+            </p>
+            {% else %}
             <div class="inline">
                 <input type="number" id="images_per_source" name="images_per_source"
                        min="1" max="200" value="{{ settings.images_per_source }}" required>
@@ -15,6 +28,7 @@
                 With 20 and 5 sources, each query asks each source for 20 results (up to 100).
                 Everything that survives identity and duplicate checks is shown — nothing is cut to 20.
             </p>
+            {% endif %}
         </div>
 
         <div class="field">

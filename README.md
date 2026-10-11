@@ -59,13 +59,41 @@ See **[DEPLOY.md](DEPLOY.md)**: the app and SearXNG on Railway, always on,
 reachable from any browser, one password per editor. Everyone shares projects,
 the search cache, image fingerprints and research history.
 
+## Two research types
+
+**New project** always asks which kind of research the project is (it never
+remembers the last choice). Each project stores its type and keeps it.
+
+| | Detailed Research | Then & Now Research |
+| --- | --- | --- |
+| What it searches | Every visual topic the script discusses: Then, Now, Character, Love Life, Family, Career, Controversy, Events… | Exactly two categories per cast member: **Then** (the actor playing the character in the show) and **Now** (recent real-life photos) |
+| The script is used for | The cast and every topic in each section | The show, the cast and their characters only |
+| Images per source | Per source, **for every query** | Per source, **for Then and for Now, per cast member** (5 with 3 sources = up to 15 Then + 15 Now, before checks). Query variations are only sent when the first ones fall short. A target, never filled with made-up results |
+| Relationships | Their own "Love Life" category | One optional `actor + partner` query inside Now, when the script names a partner; at most 20% of a source's Now photos |
+| Extra search | Filed under the person it names | Added to the viewed cast member's Then or Now |
+| Refresh | Replaces the topic's results | Replaces a source's photos for that category only when the new search worked; a failed or shorter refresh keeps the earlier photos |
+
+Both use the same sources, priority, identity check, duplicate detection,
+minimum size, cache and query log. The two never share cache entries, query
+templates or learned statistics. In Then & Now Research the query log also
+shows how many photos each search lost to the identity, duplicate and size
+checks, and a caption that reads like a ready-made "then and now" graphic is
+marked *Possible comparison collage* (not removed: the editor decides).
+
+**Research access** (Team page) is set per editor: *Detailed Research Only*
+(the default, and what every editor who existed before had), *Then & Now
+Research Only*, or *Both Research Modes*. Admins can always use both and keep
+their admin rights whatever is set. Access is checked by the server on every
+page and API request, so a hidden button is never the only protection, and a
+change takes effect on the editor's next click without signing them out.
+
 ## Using it
 
 - **Script research**: New project → upload the PDF (or paste the script) →
   review the research plan (topics, generated queries, and the queries the
   validator rejected, with reasons) → untick what you don't need or add your own
   queries → Start research.
-- **Manual search**: New project → Manual search → e.g. `John Stamos Full House`.
+- **Manual search** (Detailed Research): Projects → Manual search → e.g. `John Stamos Full House`.
   Inside a script project, each cast member also has an "Extra search" box.
 - **Images per source** is asked for every project: 20 with 5 sources means up
   to 100 results per query. Every valid, unique result is shown, not just the
@@ -95,6 +123,7 @@ the search cache, image fingerprints and research history.
 | `fact_extractor.py` | Rule-based script understanding: partners, family, other projects and roles, transformation and health, the actual controversy, events and awards, interviews, scenes, locations, personal details. Storytelling sentences produce nothing. |
 | `llm_analyzer.py` | Optional Claude analysis that returns the same facts (never queries), cached per section. |
 | `visual_intent.py` | Facts → search intents (the permanent research goal). Everyone gets Character/Then, During the show and Current/Now (or Later life); everything else only when the script mentions it. |
+| `then_now.py` | The Then & Now Research planner: exactly one Then and one Now intent per cast member (Now becomes "later life" for an actor who has died), plus the optional partner query. |
 | `query_templates.py` | The template library per category, e.g. `{actor} {partner}`, `{actor} {relation_word} {partner}`, `{actor} {partner} couple`. |
 | `query_generator.py` | Fills templates, validates them, falls back to the next template, and produces several variations per intent. |
 | `query_validator.py` | Checks the person is present, the subject is present, the category is right, and that the query isn't too long, too broad, a "then and now" request, storytelling, or a generic placeholder like "controversy". |

@@ -11,12 +11,19 @@ from datetime import datetime, timedelta, timezone
 import db
 
 
-def cache_key(source, adapted_query):
-    # Site-scoped sources share an engine but not results.
-    return f"{source.engine}|{','.join(source.sites)}|{adapted_query.casefold()}"
+def cache_key(source, adapted_query, namespace=""):
+    """
+    Site-scoped sources share an engine but not results. A namespace
+    keeps a research mode's searches apart (Then & Now Research uses
+    "then_now"); Detailed Research has none, so its keys never change.
+    """
+
+    key = f"{source.engine}|{','.join(source.sites)}|{adapted_query.casefold()}"
+
+    return f"{namespace}#{key}" if namespace else key
 
 
-def get_cached(source, adapted_query, count, max_age_days):
+def get_cached(source, adapted_query, count, max_age_days, namespace=""):
     """
     Cached items for this search, or None when the cache is missing,
     too old, or holds fewer images than requested.
@@ -24,7 +31,7 @@ def get_cached(source, adapted_query, count, max_age_days):
 
     row = db.query_one(
         "SELECT items_json, exhausted, fetched_at FROM search_cache WHERE cache_key = ?",
-        (cache_key(source, adapted_query),)
+        (cache_key(source, adapted_query, namespace),)
     )
 
     if not row:
@@ -43,7 +50,7 @@ def get_cached(source, adapted_query, count, max_age_days):
     return items[:count]
 
 
-def store(source, adapted_query, items, exhausted):
+def store(source, adapted_query, items, exhausted, namespace=""):
 
     db.execute(
         """
@@ -55,7 +62,7 @@ def store(source, adapted_query, items, exhausted):
             fetched_at = excluded.fetched_at
         """,
         (
-            cache_key(source, adapted_query),
+            cache_key(source, adapted_query, namespace),
             source.id,
             adapted_query,
             db.dumps(items),

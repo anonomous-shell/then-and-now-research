@@ -147,6 +147,31 @@ Each deploy briefly restarts the app (a few seconds). A research job running
 at that moment stops and shows **Retry**. Finished searches are reused from the
 cache, so the retry continues where it stopped.
 
+## Database changes on start-up
+
+The app upgrades its database by itself when it starts. Every change only
+**adds** a column with a default; nothing is deleted, rewritten or reset, and
+it is safe to run on every start.
+
+The two research types added:
+
+| Column | Default | Effect on existing data |
+|---|---|---|
+| `projects.research_mode` | `detailed` | Every existing project stays a Detailed Research project |
+| `editors.research_access` | `detailed` | Every existing editor keeps Detailed Research only; admins can always use both |
+
+After deploying, give editors access to Then & Now Research on the **Team** page.
+
+**Before deploying a database change**, take a backup: *app → the volume →
+Backups → Back up now* (or make sure a scheduled backup is recent).
+
+**Rolling back:** redeploy the previous commit (*app → Deployments → the
+earlier deployment → Redeploy*). The older code ignores the added columns, so
+Detailed Research projects and accounts keep working. Then & Now projects
+created in the meantime stay in the database; the older code would show them
+as ordinary script projects, so don't let editors use them until you deploy
+the new version again. Restoring the volume backup undoes everything instead.
+
 ## If something is wrong
 
 - **App won't start:** open *app → Deployments → the latest one → Logs*. The

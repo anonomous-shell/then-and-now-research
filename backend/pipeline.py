@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import db
 from config import CURRENT_CACHE_DAYS
 from projects import get_project
-from research.query_templates import CATEGORIES
+from research.query_templates import CATEGORIES, PARTNER_TEMPLATE, category_label
 from search import cache
 from search.searxng_client import EngineBlocked, SearxngUnavailable, instance_engines, unreachable_reason
 from search.sources import enabled_sources, get_source_site
@@ -147,13 +147,14 @@ def load_scope(project_id, cast_member_ids=None, intent_ids=None):
 # SEARCH PHASE
 # --------------------------------------------------
 
-def run_search(task, settings, refresh, state):
+def run_search(task, settings, refresh, state, namespace=""):
     """
     One (query, source) search, run in a worker thread.
     Returns (task, items, from_cache, error, exhausted); `exhausted` is
     None when there is nothing to cache, else the engine's "no more
     pages" flag for the job thread to store. Workers never write to the
     database, so they cannot lock it for the job thread.
+    `namespace` selects a research mode's own cache entries.
     """
 
     member, intent, query, source, adapted = task
@@ -167,7 +168,7 @@ def run_search(task, settings, refresh, state):
     if not refresh and max_age > 0:
 
         try:
-            cached = cache.get_cached(source, adapted, count, max_age)
+            cached = cache.get_cached(source, adapted, count, max_age, namespace)
         except Exception:
             cached = None
 
@@ -194,7 +195,7 @@ def run_search(task, settings, refresh, state):
     return task, items, False, error, exhausted if (items or exhausted) else None
 
 
-def record_search(job_id, project, settings, task, items, from_cache, error):
+def record_search(job_id, project, settings, task, items, from_cache, error, requested=None):
     """Query log entry + raw results for one finished search."""
 
     member, intent, query, source, adapted = task
@@ -205,7 +206,7 @@ def record_search(job_id, project, settings, task, items, from_cache, error):
         query_id=query["id"],
         source_id=source.id,
         adapted_query=adapted,
-        requested=settings["images_per_source"],
+        requested=settings["images_per_source"] if requested is None else requested,
         returned=len(items),
         from_cache=int(from_cache),
         error=error,
@@ -293,6 +294,228 @@ def search_phase(job_id, project, scope, sources, refresh):
 
     finally:
         executor.shutdown(wait=False, cancel_futures=True)
+
+
+# --------------------------------------------------
+# SEARCH PHASE: THEN & NOW RESEARCH MODE
+# --------------------------------------------------
+#
+# "Images per source" means: per source, per category (Then / Now), per
+# cast member. The query variations of a category are sent to a source
+# one after another and stop as soon as that source has given that many
+# new photographs, so later variations are only searched when earlier
+# ones fall short. The target is not a guarantee: nothing is invented
+# when a source runs dry, and identity / duplicate checks come after.
+#
+# Queries the editor added are always searched, each for up to the same
+# number of new photographs, on top of the target.
+
+THEN_NOW_CACHE = "then_now"
+
+# The optional "actor + partner" query may fill at most this share of a
+# source's Now photographs, so relationship photos never dominate.
+PARTNER_SHARE = 0.2
+
+# A source that is blocked or offline answers every further query the
+# same way; one query-log line for it is enough.
+STOP_PREFIXES = ("skipped:", "blocked:")
+
+
+def then_now_search(task, settings, refresh, state):
+    """
+    All queries of one (cast member, category) for one source, run in a
+    worker thread. Returns (task, outcomes); each outcome is
+    (query, adapted, kept, raw_items, from_cache, error, exhausted, requested).
+    """
+
+    member, intent, source, queries = task
+
+    target = settings["images_per_source"]
+
+    exclude = CATEGORIES.get(intent["category"], {}).get("exclude", []) if settings["use_exclusions"] else ()
+
+    standard = [q for q in queries if q["template_id"] not in (PARTNER_TEMPLATE, "editor.custom")]
+    partner = [q for q in queries if q["template_id"] == PARTNER_TEMPLATE]
+    extra = [q for q in queries if q["template_id"] == "editor.custom"]
+
+    reserve = max(1, round(target * PARTNER_SHARE)) if partner and target > 1 else 0
+
+    collected = set()
+    searched = set()
+    outcomes = []
+    stopped = False
+
+    def search(query, need):
+
+        nonlocal stopped
+
+        if stopped or need <= 0 or query["id"] in searched:
+            return
+
+        searched.add(query["id"])
+
+        adapted = source.adapt(query["text"], exclude)
+
+        _, items, from_cache, error, exhausted = run_search(
+            (member, intent, query, source, adapted), settings, refresh, state, THEN_NOW_CACHE
+        )
+
+        kept = []
+
+        for item in items:
+
+            key = normalize_url(item["image_url"]) or item["image_url"]
+
+            if key in collected:
+                continue
+
+            collected.add(key)
+            kept.append(item)
+
+            if len(kept) >= need:
+                break
+
+        outcomes.append((query, adapted, kept, items, from_cache, error, exhausted, need))
+
+        if error == OFFLINE_SKIP or (error or "").startswith(STOP_PREFIXES):
+            stopped = True
+
+    def fill(group, limit):
+        for query in group:
+            search(query, limit - len(collected))
+
+    fill(standard, target - reserve)
+    fill(partner, target)
+    fill(standard, target)
+
+    for query in extra:
+        search(query, target)
+
+    return task, outcomes
+
+
+def then_now_search_phase(job_id, project, scope, sources, refresh):
+    """
+    Search every (cast member, category) on every source. Returns
+    {(intent_id, source_id): (succeeded, new_count)} for replace_previous.
+    """
+
+    settings = project["settings"]
+
+    grouped = {}
+
+    for member, intent, query in scope:
+        grouped.setdefault(intent["id"], (member, intent, []))[2].append(query)
+
+    tasks = [
+        (member, intent, source, queries)
+        for member, intent, queries in grouped.values()
+        for source in sources
+    ]
+
+    total = len(tasks)
+
+    update_job(job_id, status="running", phase="Searching sources", done=0, total=total)
+
+    state = {"offline": None, "blocked": {}}
+
+    engines = {source.engine for source in sources}
+
+    outcome_by_pair = {}
+
+    done = 0
+
+    executor = ThreadPoolExecutor(max_workers=max(2, len(engines) + 1))
+
+    try:
+
+        futures = [executor.submit(then_now_search, task, settings, refresh, state) for task in tasks]
+
+        for future in as_completed(futures):
+
+            task, outcomes = future.result()
+
+            member, intent, source, _ = task
+
+            succeeded = bool(outcomes)
+            new_count = 0
+
+            for query, adapted, kept, items, from_cache, error, exhausted, requested in outcomes:
+
+                if exhausted is not None:
+                    cache.store(source, adapted, items, exhausted, THEN_NOW_CACHE)
+
+                if error:
+                    succeeded = False
+
+                if error == OFFLINE_SKIP:
+                    continue
+
+                record_search(
+                    job_id, project, settings, (member, intent, query, source, adapted),
+                    kept, from_cache, error, requested=requested
+                )
+
+                new_count += len(kept)
+
+            outcome_by_pair[(intent["id"], source.id)] = (succeeded and new_count > 0, new_count)
+
+            done += 1
+
+            if done % 5 == 0 or done == total:
+                update_job(job_id, done=done, message=f"{source.name}: {member['actor']} · {category_label(intent['category'])}")
+
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
+
+        # Also when SearXNG went away: what finished is settled now.
+        replace_previous(job_id, settings, outcome_by_pair)
+
+    if state["offline"]:
+        raise SearxngUnavailable(
+            f"SearXNG stopped responding after {done} of {total} searches. "
+            f"{unreachable_reason()} Finished searches are reused from the cache on Retry."
+        )
+
+
+def replace_previous(job_id, settings, outcome_by_pair):
+    """
+    Then & Now mode: a new search replaces a source's earlier photos for
+    one category only when it worked and found at least as many (or the
+    full target). Otherwise the earlier photos stay, and only the new
+    photos they don't already include are added. Other categories,
+    sources and cast members are never touched.
+    """
+
+    target = settings["images_per_source"]
+
+    for (intent_id, source_id), (succeeded, new_count) in outcome_by_pair.items():
+
+        old = db.query(
+            "SELECT id, image_url FROM results WHERE intent_id = ? AND source_id = ? "
+            "AND (job_id IS NULL OR job_id != ?)",
+            (intent_id, source_id, job_id)
+        )
+
+        if not old:
+            continue
+
+        if succeeded and new_count >= min(len(old), target):
+            db.executemany("DELETE FROM results WHERE id = ?", [(row["id"],) for row in old])
+            continue
+
+        known = {normalize_url(row["image_url"]) or row["image_url"] for row in old}
+
+        repeats = [
+            (row["id"],)
+            for row in db.query(
+                "SELECT id, image_url FROM results WHERE intent_id = ? AND source_id = ? AND job_id = ?",
+                (intent_id, source_id, job_id)
+            )
+            if (normalize_url(row["image_url"]) or row["image_url"]) in known
+        ]
+
+        db.executemany("DELETE FROM results WHERE id = ?", repeats)
 
 
 # --------------------------------------------------
@@ -509,17 +732,25 @@ def run_job(job_id, cast_member_ids=None, intent_ids=None):
         if instance_engines(max_age=0) is None:
             raise SearxngUnavailable(unreachable_reason())
 
-        # A new run replaces the previous results of the same intents.
-        intent_scope = sorted({intent["id"] for _, intent, _ in scope})
+        if project["research_mode"] == "then_now":
 
-        for start in range(0, len(intent_scope), 500):
-            chunk = intent_scope[start:start + 500]
-            db.execute(
-                f"DELETE FROM results WHERE intent_id IN ({','.join('?' for _ in chunk)})",
-                chunk
-            )
+            # Earlier results are replaced per category and source only
+            # once the new search has worked (see replace_previous).
+            then_now_search_phase(job_id, project, scope, sources, bool(job["refresh"]))
 
-        search_phase(job_id, project, scope, sources, bool(job["refresh"]))
+        else:
+
+            # A new run replaces the previous results of the same intents.
+            intent_scope = sorted({intent["id"] for _, intent, _ in scope})
+
+            for start in range(0, len(intent_scope), 500):
+                chunk = intent_scope[start:start + 500]
+                db.execute(
+                    f"DELETE FROM results WHERE intent_id IN ({','.join('?' for _ in chunk)})",
+                    chunk
+                )
+
+            search_phase(job_id, project, scope, sources, bool(job["refresh"]))
 
         source_rank = {source.id: index for index, source in enumerate(sources)}
 

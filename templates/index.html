@@ -8,8 +8,10 @@
         <p>Every project, script and search is shared with the whole team.</p>
     </div>
     <div class="inline">
-        <a class="btn" href="{{ url_for('new_project', mode='manual') }}">Manual search</a>
-        <a class="btn primary" href="{{ url_for('new_project') }}">New script project</a>
+        {% if 'detailed' in allowed_modes %}
+        <a class="btn" href="{{ url_for('new_project', research='detailed', mode='manual') }}">Manual search</a>
+        {% endif %}
+        <a class="btn primary" href="{{ url_for('new_project') }}">New project</a>
     </div>
 </div>
 
@@ -20,8 +22,9 @@
         <div>
             <div class="name">{{ project.name }}</div>
             <div class="small muted">
-                {{ 'Script research' if project.mode == 'script' else 'Manual search' }}
-                · {{ project.created_at[:10] }}{% if project.created_by %} · {{ project.created_by }}{% endif %}
+                <span class="badge {{ 'accent' if project.research_mode == 'then_now' else '' }}">{{ research_mode_names.get(project.research_mode, project.research_mode) }}</span>
+                {% if project.research_mode == 'detailed' %}{{ 'Script research' if project.mode == 'script' else 'Manual search' }} ·{% endif %}
+                {{ project.created_at[:10] }}{% if project.created_by %} · {{ project.created_by }}{% endif %}
             </div>
         </div>
         <span class="small muted">{{ project.cast_count }} {{ 'cast members' if project.mode == 'script' else 'people' }}</span>
@@ -31,7 +34,7 @@
     {% endfor %}
 </div>
 {% else %}
-<div class="empty">No projects yet. Start with a script, or run a quick manual search.</div>
+<div class="empty">No projects yet. Press <b>New project</b> to start one from a script.</div>
 {% endif %}
 
 {% endblock %}

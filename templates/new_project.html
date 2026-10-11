@@ -6,12 +6,19 @@
 
 <div class="page-head">
     <div>
-        <h1>New project</h1>
+        <h1>New project <span class="badge accent mode-badge">{{ research_mode_names[research_mode] }}</span></h1>
+        {% if research_mode == 'then_now' %}
+        <p>For every cast member: <b>Then</b> — the actor playing the character in the show — and <b>Now</b> — recent real-life photos. Your editors choose the images.</p>
+        {% else %}
         <p>The tool does the searching and organising. Your editors choose the images.</p>
+        {% endif %}
     </div>
+    <a class="btn" href="{{ url_for('new_project') }}">Change research type</a>
 </div>
 
 <form method="post" action="{{ url_for('create_project') }}" enctype="multipart/form-data">
+
+    <input type="hidden" name="research_mode" value="{{ research_mode }}">
 
     <div class="card">
         <div class="field">
@@ -20,6 +27,7 @@
             <p class="help">Leave empty to use the title found in the script.</p>
         </div>
 
+        {% if research_mode == 'detailed' %}
         <div class="field">
             <label>Mode</label><br>
             <div class="segmented">
@@ -27,6 +35,9 @@
                 <label><input type="radio" name="mode" value="manual" {{ 'checked' if mode == 'manual' }}> Manual search</label>
             </div>
         </div>
+        {% else %}
+        <input type="hidden" name="mode" value="script">
+        {% endif %}
 
         <div data-mode="script">
             <div class="field">
@@ -36,10 +47,13 @@
             <div class="field">
                 <label for="script_text">…or paste the script</label>
                 <textarea id="script_text" name="script_text" placeholder="DOC MARTIN (2004)&#10;&#10;CAROLINE CATZ as LOUISA GLASSON&#10;She was 34 when Louisa Glasson arrived in Portwenn…"></textarea>
-                <p class="help">Cast headings like <code>CAROLINE CATZ as LOUISA GLASSON</code>, <code>WOODY HARRELSON — Haymitch Abernathy</code> or <code>John McCook (Eric Forrester)</code> are recognised. You review the research plan before anything is searched.</p>
+                <p class="help">Cast headings like <code>CAROLINE CATZ as LOUISA GLASSON</code>, <code>WOODY HARRELSON — Haymitch Abernathy</code> or <code>John McCook (Eric Forrester)</code> are recognised.
+                {% if research_mode == 'then_now' %}The script is used to find the show, the cast and their characters — not to research every topic it mentions.{% endif %}
+                You review the research plan before anything is searched.</p>
             </div>
         </div>
 
+        {% if research_mode == 'detailed' %}
         <div data-mode="manual" class="hidden">
             <div class="field">
                 <label for="query">Search for</label>
@@ -51,6 +65,7 @@
                 <p class="help">Used for the identity check. If empty, the leading name in the query is used.</p>
             </div>
         </div>
+        {% endif %}
     </div>
 
     <div class="card">
@@ -60,7 +75,7 @@
 
     <button class="btn primary big" type="submit">
         <span data-mode="script">Analyse script</span>
-        <span data-mode="manual" class="hidden">Start search</span>
+        {% if research_mode == 'detailed' %}<span data-mode="manual" class="hidden">Start search</span>{% endif %}
     </button>
 </form>
 

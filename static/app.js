@@ -91,6 +91,11 @@
             let job;
             try {
                 const response = await fetch(`/api/jobs/${jobBox.dataset.job}`);
+                // Signed out, or access to this research type was removed.
+                if (response.status === 401 || response.status === 403) {
+                    location.reload();
+                    return;
+                }
                 job = await response.json();
             } catch (error) {
                 setTimeout(poll, 3000);

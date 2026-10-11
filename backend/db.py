@@ -22,13 +22,15 @@ CREATE TABLE IF NOT EXISTS editors (
     created_at    TEXT NOT NULL,
     password_hash TEXT,
     is_admin      INTEGER NOT NULL DEFAULT 0,
-    active        INTEGER NOT NULL DEFAULT 1
+    active        INTEGER NOT NULL DEFAULT 1,
+    research_access TEXT NOT NULL DEFAULT 'detailed'
 );
 
 CREATE TABLE IF NOT EXISTS projects (
     id               INTEGER PRIMARY KEY,
     name             TEXT NOT NULL,
     mode             TEXT NOT NULL,              -- script | manual
+    research_mode    TEXT NOT NULL DEFAULT 'detailed', -- detailed | then_now
     created_by       TEXT,
     created_at       TEXT NOT NULL,
     settings_json    TEXT NOT NULL,
@@ -217,7 +219,12 @@ MIGRATIONS = [
     ("fingerprints", "face_px", "TEXT"),
     ("editors", "password_hash", "TEXT"),
     ("editors", "is_admin", "INTEGER NOT NULL DEFAULT 0"),
-    ("editors", "active", "INTEGER NOT NULL DEFAULT 1")
+    ("editors", "active", "INTEGER NOT NULL DEFAULT 1"),
+    # Two research modes. Every project made before they existed is a
+    # Detailed Research project, and every existing editor keeps Detailed
+    # Research only, so the defaults preserve what they could do before.
+    ("projects", "research_mode", "TEXT NOT NULL DEFAULT 'detailed'"),   # detailed | then_now
+    ("editors", "research_access", "TEXT NOT NULL DEFAULT 'detailed'")   # detailed | then_now | both
 ]
 
 

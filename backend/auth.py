@@ -26,6 +26,59 @@ _failures_lock = threading.Lock()
 
 
 # --------------------------------------------------
+# RESEARCH ACCESS
+# --------------------------------------------------
+#
+# Which research modes an editor may use. A separate dimension from the
+# admin role: admins can always use both modes (and keep every admin
+# power whatever their stored setting), editors get what is stored.
+
+RESEARCH_MODES = {
+    "detailed": "Detailed Research",
+    "then_now": "Then & Now Research"
+}
+
+RESEARCH_ACCESS = {
+    "detailed": "Detailed Research Only",
+    "then_now": "Then & Now Research Only",
+    "both": "Both Research Modes"
+}
+
+DEFAULT_RESEARCH_ACCESS = "detailed"
+
+_ACCESS_MODES = {
+    "detailed": ("detailed",),
+    "then_now": ("then_now",),
+    "both": ("detailed", "then_now")
+}
+
+
+def allowed_modes(editor):
+    """Research modes this editor row may use, in display order; () for none."""
+
+    if not editor or not editor["active"] or not editor["password_hash"]:
+        return ()
+
+    if editor["is_admin"]:
+        return _ACCESS_MODES["both"]
+
+    # An unknown stored value grants nothing rather than guessing.
+    return _ACCESS_MODES.get(editor["research_access"], ())
+
+
+def can_use(editor, research_mode):
+    return research_mode in allowed_modes(editor)
+
+
+def set_research_access(name, access):
+
+    if access not in RESEARCH_ACCESS:
+        raise ValueError(f"unknown research access: {access}")
+
+    db.execute("UPDATE editors SET research_access = ? WHERE name = ?", (access, name))
+
+
+# --------------------------------------------------
 # ACCOUNTS
 # --------------------------------------------------
 

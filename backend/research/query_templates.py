@@ -55,8 +55,24 @@ CATEGORIES = {
     "interview": {"label": "Interview", "order": 10, "fresh": True},
     "scene": {"label": "Scene", "order": 11},
     "location": {"label": "Location", "order": 12},
-    "detail": {"label": "Script-specific Detail", "order": 13}
+    "detail": {"label": "Script-specific Detail", "order": 13},
+
+    # Then & Now Research mode: exactly two categories per cast member.
+    # Kept apart from the Detailed Research categories above, so neither
+    # mode's results, cache entries or learned statistics mix with the
+    # other's. "Then" here is the actor IN the role on screen.
+    "tn_then": {
+        "label": "Then", "order": 1, "mode": "then_now",
+        "exclude": ["then and now", "before and after", "fan art"]
+    },
+    "tn_now": {
+        "label": "Now", "order": 2, "mode": "then_now", "fresh": True,
+        "exclude": ["then and now", "before and after"]
+    }
 }
+
+# Categories of the Then & Now Research mode, in display order.
+THEN_NOW_CATEGORIES = ("tn_then", "tn_now")
 
 
 def category_label(category):
@@ -195,6 +211,47 @@ TEMPLATES = {
 
     "manual": [
         ("manual.query", "{query}")
+    ],
+
+    # ---------- Then & Now Research mode ----------
+    #
+    # Own template ids ("tn."), so editor feedback on this mode trains
+    # this mode's query order only.
+
+    # THEN: the actor portraying the character in the original production.
+    "tn_then": [
+        ("tn.then.actor_character", "{actor} {character}"),
+        ("tn.then.actor_show_character", "{actor} {show} {character}"),
+        ("tn.then.actor_as_character", "{actor} as {character}"),
+        ("tn.then.character_show", "{character} {show}"),
+        ("tn.then.actor_show", "{actor} {show}"),
+        ("tn.then.actor_show_still", "{actor} {show} still"),
+        ("tn.then.actor_show_year", "{actor} {show} {show_year}"),
+        ("tn.then.actor_show_cast", "{actor} {show} cast")
+    ],
+
+    # NOW: recent real-life photographs; earlier years are fallbacks.
+    "tn_now": [
+        ("tn.now.year", "{actor} {year}"),
+        ("tn.now.prev_year", "{actor} {year_1}"),
+        ("tn.now.recent_appearance", "{actor} recent appearance"),
+        ("tn.now.recent_portrait", "{actor} recent portrait"),
+        ("tn.now.recent_interview", "{actor} recent interview"),
+        ("tn.now.red_carpet", "{actor} red carpet {year_1}"),
+        ("tn.now.prev_year_2", "{actor} {year_2}")
+    ],
+
+    # NOW for an actor who has died: their final years.
+    "tn_now_later": [
+        ("tn.later.final_year", "{actor} {final_year}"),
+        ("tn.later.later_years", "{actor} later years"),
+        ("tn.later.final_appearance", "{actor} final public appearance"),
+        ("tn.later.last_photo", "{actor} last photo")
+    ],
+
+    # Optional, inside NOW: the actor with a partner the script names.
+    "tn_now_partner": [
+        ("tn.now.partner", "{actor} {partner}")
     ]
 }
 
@@ -202,8 +259,13 @@ TEMPLATES = {
 # Templates whose query legitimately leaves the actor's name out.
 WITHOUT_ACTOR = {
     "char.character_show", "scene.character_show_detail",
-    "scene.character_show", "loc.show_filming", "manual.query"
+    "scene.character_show", "loc.show_filming", "manual.query",
+    "tn.then.character_show"
 }
+
+# The optional relationship query of the Then & Now mode. It only ever
+# fills a small share of the Now results (see pipeline.PARTNER_SHARE).
+PARTNER_TEMPLATE = "tn.now.partner"
 
 
 def templates_for(intent_kind):

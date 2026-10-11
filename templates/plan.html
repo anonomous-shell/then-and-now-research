@@ -8,8 +8,12 @@
 
 <div class="page-head">
     <div>
-        <h1>{{ project.name }}</h1>
+        <h1>{{ project.name }} <span class="badge {{ 'accent' if research_mode == 'then_now' }} mode-badge">{{ research_mode_names[research_mode] }}</span></h1>
+        {% if research_mode == 'then_now' %}
+        <p>Research plan — check each actor and character before searching. Every cast member gets a <b>Then</b> and a <b>Now</b> search.</p>
+        {% else %}
         <p>Research plan — review what will be searched. Untick anything you don't need.</p>
+        {% endif %}
     </div>
     <div class="inline">
         {% if project.status == 'ready' %}
@@ -29,9 +33,15 @@
 
 <div class="stat-row">
     <div class="stat"><b>{{ cast|length }}</b><span>cast members found</span></div>
+    {% if research_mode == 'then_now' %}
+    <div class="stat"><b>{{ cast|selectattr('enabled')|list|length * 2 }}</b><span>Then / Now searches</span></div>
+    <div class="stat"><b>{{ query_count }}</b><span>query variations</span></div>
+    <div class="stat"><b>{{ settings.images_per_source }}</b><span>photos targeted per source, for Then and for Now</span></div>
+    {% else %}
     <div class="stat"><b>{{ cast|map(attribute='intents')|map('length')|sum }}</b><span>visual research topics</span></div>
     <div class="stat"><b>{{ query_count }}</b><span>search queries</span></div>
     <div class="stat"><b>{{ request_count }}</b><span>source searches (before cache)</span></div>
+    {% endif %}
 </div>
 
 <div class="card">
@@ -67,7 +77,7 @@
         <input type="checkbox" name="cast_{{ member.id }}" {{ 'checked' if member.enabled }} aria-label="Research {{ member.actor }}" onclick="event.stopPropagation()">
         <h3>{{ member.actor }}{% if member.character %} <span class="muted">as {{ member.character }}</span>{% endif %}</h3>
         <span class="badge {{ 'accent' if member.notes.analyzer == 'ai' else '' }}">{{ 'AI analysis' if member.notes.analyzer == 'ai' else 'rules' }}</span>
-        <span class="small muted">{{ member.intents|length }} topics</span>
+        {% if research_mode != 'then_now' %}<span class="small muted">{{ member.intents|length }} topics</span>{% endif %}
     </summary>
 
     <div class="cast-body">
@@ -113,7 +123,7 @@
                 {% endif %}
 
                 <div class="add-query">
-                    <input type="text" name="custom_{{ intent.id }}" placeholder="Add your own query for this topic">
+                    <input type="text" name="custom_{{ intent.id }}" placeholder="Add your own query for {{ 'this category' if research_mode == 'then_now' else 'this topic' }}">
                 </div>
             </div>
         </div>

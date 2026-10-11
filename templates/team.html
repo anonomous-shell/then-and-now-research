@@ -26,23 +26,45 @@
             <label for="new-password">Password <span class="muted">(8+ characters)</span></label>
             <input type="text" id="new-password" name="password" minlength="8" autocomplete="off" required>
         </div>
+        <div class="field" style="min-width: 200px">
+            <label for="new-access">Research access</label>
+            <select id="new-access" name="research_access" required>
+                {% for value, label in access_choices.items() %}
+                <option value="{{ value }}" {{ 'selected' if value == default_access }}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </div>
         <div class="field">
             <label class="check"><input type="checkbox" name="is_admin"> Admin</label>
         </div>
         <div class="field"><button class="btn primary" type="submit">Add editor</button></div>
     </div>
+    <p class="help">Research access decides which kinds of project an editor can create and open. Admins can always use both, and keep their admin rights whatever is set here.</p>
 </form>
 
 <div class="card">
     <h2>Editors</h2>
     <div class="table-wrap">
         <table>
-            <thead><tr><th>Name</th><th>Role</th><th>Status</th><th>Reset password</th><th></th></tr></thead>
+            <thead><tr><th>Name</th><th>Role</th><th>Research access</th><th>Status</th><th>Reset password</th><th></th></tr></thead>
             <tbody>
                 {% for e in editors %}
                 <tr>
                     <td><b>{{ e.name }}</b>{% if e.name == editor %} <span class="muted small">(you)</span>{% endif %}</td>
                     <td>{{ 'Admin' if e.is_admin else 'Editor' }}</td>
+                    <td>
+                        <form method="post" class="inline">
+                            <input type="hidden" name="action" value="set_access">
+                            <input type="hidden" name="name" value="{{ e.name }}">
+                            <select name="research_access" aria-label="Research access for {{ e.name }}">
+                                {% for value, label in access_choices.items() %}
+                                <option value="{{ value }}" {{ 'selected' if value == e.research_access }}>{{ label }}</option>
+                                {% endfor %}
+                            </select>
+                            <button class="btn small" type="submit">Save</button>
+                        </form>
+                        {% if e.is_admin %}<span class="small muted">Admins can use both</span>{% endif %}
+                    </td>
                     <td>
                         {% if not e.password_hash %}<span class="badge warn">No password yet</span>
                         {% elif e.active %}<span class="badge ok">Active</span>

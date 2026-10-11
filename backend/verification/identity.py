@@ -30,11 +30,11 @@ from . import face
 TRUSTED_SITES = {"IMDb", "Fandom", "Wikipedia", "Wikimedia"}
 
 # Photos from the production era, judged against the young face.
-THEN_CATEGORIES = {"then", "character", "scene"}
+THEN_CATEGORIES = {"then", "character", "scene", "tn_then"}
 
 # Manual searches have no era; they share the "now" reference so a
 # single typed query can still learn and check the face.
-NOW_CATEGORIES = {"current", "later_life", "manual"}
+NOW_CATEGORIES = {"current", "later_life", "manual", "tn_now"}
 
 # Faces this similar belong to one identity cluster.
 CLUSTER_SIMILARITY = 0.45

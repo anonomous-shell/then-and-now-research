@@ -27,6 +27,9 @@
             <span class="badge {{ badge[0] }}" title="{{ r.identity_notes or '' }}">{{ badge[1] }}</span>
             {% if r.width and r.height %}<span class="badge">{{ r.width }}×{{ r.height }}</span>{% endif %}
             {% if c.hidden == 'too_small' %}<span class="badge bad">Too small</span>{% endif %}
+            {% if project.research_mode == 'then_now' and r.title|looks_like_comparison %}
+            <span class="badge warn" title="The caption suggests a ready-made comparison graphic. It is not removed — you decide.">Possible comparison collage</span>
+            {% endif %}
         </div>
 
         <div class="found-on">
@@ -56,7 +59,7 @@
 
 <div class="page-head">
     <div>
-        <h1>{{ project.name }}</h1>
+        <h1>{{ project.name }} <span class="badge {{ 'accent' if project.research_mode == 'then_now' }} mode-badge">{{ research_mode_names[project.research_mode] }}</span></h1>
         <p>{{ cast|length }} {{ 'cast members' if project.mode == 'script' else 'people' }} ·
            {{ totals.values()|sum }} unique candidates</p>
     </div>
@@ -106,7 +109,7 @@
         <div class="toolbar toolbar-stacked">
             {# WHY the image is needed (from the script's search intents) #}
             <div class="nav-row">
-                <span class="nav-label" id="purpose-label">Image purpose</span>
+                <span class="nav-label" id="purpose-label">{{ 'Then / Now' if project.research_mode == 'then_now' else 'Image purpose' }}</span>
                 <div class="filters" role="group" aria-labelledby="purpose-label">
                     <button type="button" class="filter-chip purpose-chip active" data-purpose="all" aria-pressed="true">
                         All <span class="chip-count">{{ purposes|sum(attribute='count') }}</span>
@@ -142,8 +145,17 @@
             </span>
             <form class="inline" method="post" action="{{ url_for('manual_search', project_id=project.id) }}" style="margin-left: auto">
                 <input type="hidden" name="cast_member_id" value="{{ member.id }}">
+                {% if project.research_mode == 'then_now' %}
+                <select name="category" aria-label="Add the extra search to" required>
+                    <option value="tn_then">Then</option>
+                    <option value="tn_now">Now</option>
+                </select>
+                <input type="text" name="query" placeholder="Extra search, e.g. {{ member.actor }} {{ project.production_title or 'premiere' }}" style="width: 260px"
+                       title="Added to {{ member.actor }}'s Then or Now research; their name is added if missing">
+                {% else %}
                 <input type="text" name="query" placeholder="Extra search, e.g. {{ member.actor }} wife" style="width: 260px"
                        title="Filed under the person the search names; with no name, under {{ member.actor }}">
+                {% endif %}
                 <button class="btn small primary" type="submit">Search</button>
             </form>
             </div>
@@ -165,6 +177,10 @@
                         {{ n.raw }} found → {{ n.identity_ok }} right person → {{ n.sized_ok }} large enough → <b>{{ n.unique_count }} unique</b>
                     </span>
                     {% endif %}
+                    {% if project.research_mode == 'then_now' and run_summary.get(intent.id, {}).get('errors') %}
+                    <a class="badge bad" href="{{ url_for('query_log', project_id=project.id) }}"
+                       title="Some sources failed or were blocked; their photos may be missing">{{ run_summary[intent.id].errors }} searches failed</a>
+                    {% endif %}
                     <form method="post" action="{{ url_for('refresh_search', project_id=project.id) }}">
                         <input type="hidden" name="intent_id" value="{{ intent.id }}">
                         <button class="btn small" type="submit">Refresh</button>
@@ -180,7 +196,16 @@
                 {# Shown by the filters when this topic has photos, but none match. #}
                 <div class="empty filter-empty hidden"></div>
 
-                {% if not intent_cards %}
+                {% if not intent_cards and project.research_mode == 'then_now' %}
+                {% set s = run_summary.get(intent.id) %}
+                <div class="empty">
+                    {% if not s %}Not searched yet.
+                    {% elif s.errors and not s.returned %}No photos: {{ s.errors }} of {{ s.runs }} searches failed — see the <a href="{{ url_for('query_log', project_id=project.id) }}">query log</a>, then Refresh.
+                    {% elif not s.returned %}The sources returned no photos for these queries. Try an extra search below.
+                    {% else %}Photos were found, but none passed the identity and size checks. Tick “Show removed” to see them.{% endif %}
+                </div>
+
+                {% elif not intent_cards %}
                 <div class="empty">{{ 'No results yet.' if not n else 'No valid candidates for this topic.' }}</div>
 
                 {% elif group_by == 'query' %}

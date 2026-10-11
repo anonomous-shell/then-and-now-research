@@ -24,7 +24,8 @@ import pipeline
 import projects
 from config import BASE_DIR, HOST, PORT, SECRET_KEY, SECURE_COOKIES, UPLOAD_DIR, llm_available
 from parser.script_parser import extract_text_from_pdf
-from research.query_templates import CATEGORIES, category_label
+from research.query_templates import CATEGORIES, THEN_NOW_CATEGORIES, category_label
+from research.query_validator import BEFORE_AFTER, THEN_AND_NOW
 from search.searxng_client import instance_engines, unreachable_reason
 from search.sources import SOURCES, SOURCES_BY_ID, get_source_site
 from verification import face
@@ -52,6 +53,12 @@ app.config["SESSION_COOKIE_SECURE"] = SECURE_COOKIES
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
 os.makedirs(UPLOAD_DIR, exist_ok=True)
+
+
+@app.template_filter("looks_like_comparison")
+def looks_like_comparison(title):
+    """A caption that reads like a ready-made then-and-now / before-after graphic."""
+    return bool(THEN_AND_NOW.search(title or "") or BEFORE_AFTER.search(title or ""))
 
 
 # --------------------------------------------------
@@ -102,6 +109,25 @@ def require_admin():
         abort(403)
 
 
+def allowed_modes():
+    """Research modes the signed-in editor may use (read fresh every request)."""
+    return auth.allowed_modes(current_editor_row())
+
+
+def require_mode(research_mode):
+    """Server-side check for every request that touches a research mode."""
+
+    if research_mode not in allowed_modes():
+        abort(403)
+
+
+@app.errorhandler(403)
+def forbidden(_error):
+    return render_template(
+        "error.html", message="You don't have access to this. Ask an admin if you need it."
+    ), 403
+
+
 @app.context_processor
 def inject_globals():
 
@@ -110,6 +136,8 @@ def inject_globals():
     return {
         "editor": current_editor(),
         "is_admin": bool(editor and editor["is_admin"]),
+        "allowed_modes": auth.allowed_modes(editor),
+        "research_mode_names": auth.RESEARCH_MODES,
         "sources_by_id": SOURCES_BY_ID,
         "category_label": category_label,
         "site_of": get_source_site,
@@ -140,13 +168,32 @@ def settings_context(settings):
 
 
 def get_project_or_404(project_id):
+    """
+    The project, if it exists and the editor may use its research mode.
+    Every project, job, result and log route goes through here, so the
+    stored mode is checked on the server, not just hidden in the page.
+    """
 
     project = projects.get_project(project_id)
 
     if not project:
         abort(404)
 
+    require_mode(project["research_mode"])
+
     return project
+
+
+def get_job_or_404(job_id):
+
+    job = db.query_one("SELECT * FROM jobs WHERE id = ?", (job_id,))
+
+    if not job:
+        abort(404)
+
+    get_project_or_404(job["project_id"])
+
+    return job
 
 
 # --------------------------------------------------
@@ -155,7 +202,7 @@ def get_project_or_404(project_id):
 
 @app.route("/")
 def home():
-    return render_template("index.html", projects=projects.list_projects())
+    return render_template("index.html", projects=projects.list_projects(allowed_modes()))
 
 
 # --------------------------------------------------
@@ -279,6 +326,8 @@ def team():
 
         target = auth.get_editor(name)
 
+        access = request.form.get("research_access", auth.DEFAULT_RESEARCH_ACCESS)
+
         if action == "add":
 
             error = auth.validate_new(name, password)
@@ -286,12 +335,24 @@ def team():
             if not error and target and target["password_hash"]:
                 error = f"{name} already has an account. Use Reset password instead."
 
+            if not error and access not in auth.RESEARCH_ACCESS:
+                error = "Choose the research access for this editor."
+
             if not error:
                 auth.save_account(name, password, is_admin=request.form.get("is_admin") == "on")
+                auth.set_research_access(name, access)
                 message = f"Account created for {name}. Send them the address and their password."
 
         elif not target:
             error = "Unknown editor."
+
+        elif action == "set_access":
+
+            if access not in auth.RESEARCH_ACCESS:
+                error = "Unknown research access."
+            else:
+                auth.set_research_access(name, access)
+                message = f"{name} now has {auth.RESEARCH_ACCESS[access]}."
 
         elif action == "reset":
 
@@ -315,7 +376,10 @@ def team():
                 )
                 message = f"Updated {name}."
 
-    return render_template("team.html", editors=auth.list_editors(), message=message, error=error)
+    return render_template(
+        "team.html", editors=auth.list_editors(), message=message, error=error,
+        access_choices=auth.RESEARCH_ACCESS, default_access=auth.DEFAULT_RESEARCH_ACCESS
+    )
 
 
 # --------------------------------------------------
@@ -324,6 +388,21 @@ def team():
 
 @app.route("/projects/new")
 def new_project():
+    """
+    Without ?research= : the choice of research mode, shown every time
+    (only the modes this editor may use; nothing is pre-selected or
+    remembered). With it: that mode's New Project form.
+    """
+
+    research_mode = request.args.get("research")
+
+    if not research_mode:
+        return render_template("new_project_choice.html")
+
+    if research_mode not in auth.RESEARCH_MODES:
+        abort(404)
+
+    require_mode(research_mode)
 
     settings = projects.default_settings(projects.editor_settings(current_editor()))
 
@@ -331,7 +410,8 @@ def new_project():
         "new_project.html",
         settings=settings,
         source_rows=settings_context(settings),
-        mode=request.args.get("mode", "script")
+        research_mode=research_mode,
+        mode="manual" if research_mode == "detailed" and request.args.get("mode") == "manual" else "script"
     )
 
 
@@ -361,13 +441,24 @@ def create_project():
 
     editor = current_editor()
 
+    # The mode is never assumed: a request without one is refused.
+    research_mode = request.form.get("research_mode")
+
+    if research_mode not in auth.RESEARCH_MODES:
+        return render_error("Choose Detailed Research or Then & Now Research first (New project).", 400)
+
+    require_mode(research_mode)
+
+    mode = "manual" if request.form.get("mode") == "manual" else "script"
+
+    if research_mode == "then_now" and mode == "manual":
+        return render_error("Then & Now Research projects start from a script.", 400)
+
     settings = projects.settings_from_form(
         request.form, projects.default_settings(projects.editor_settings(editor))
     )
 
     projects.save_editor_settings(editor, settings)
-
-    mode = "manual" if request.form.get("mode") == "manual" else "script"
 
     name = request.form.get("name", "")
 
@@ -391,7 +482,9 @@ def create_project():
     if not text:
         return render_error("Upload a script PDF / text file or paste the script.", 400)
 
-    project_id = projects.create_project(name, "script", settings, editor, script_text=text)
+    project_id = projects.create_project(
+        name, "script", settings, editor, script_text=text, research_mode=research_mode
+    )
 
     cast_count = projects.analyze_script(project_id, text)
 
@@ -448,7 +541,8 @@ def plan_page(project_id):
         query_count=query_count,
         request_count=query_count * len(sources),
         job=pipeline.active_job(project_id),
-        found=request.args.get("found")
+        found=request.args.get("found"),
+        research_mode=project["research_mode"]
     )
 
 
@@ -545,12 +639,7 @@ def job_json(job):
 @app.route("/jobs/<int:job_id>")
 def job_page(job_id):
 
-    job = db.query_one("SELECT * FROM jobs WHERE id = ?", (job_id,))
-
-    if not job:
-        abort(404)
-
-    job = pipeline.check_job(job)
+    job = pipeline.check_job(get_job_or_404(job_id))
 
     return render_template("job.html", job=job_json(job), project=projects.get_project(job["project_id"]))
 
@@ -559,10 +648,7 @@ def job_page(job_id):
 def retry_job(job_id):
     """Run the project again; searches that already finished come from the cache."""
 
-    job = db.query_one("SELECT * FROM jobs WHERE id = ?", (job_id,))
-
-    if not job:
-        abort(404)
+    job = get_job_or_404(job_id)
 
     new_job = pipeline.start_job(job["project_id"], current_editor())
 
@@ -576,6 +662,11 @@ def job_status(job_id):
 
     if not job:
         abort(404)
+
+    project = projects.get_project(job["project_id"])
+
+    if not project or project["research_mode"] not in allowed_modes():
+        return jsonify({"error": "forbidden"}), 403
 
     return jsonify(job_json(pipeline.check_job(job)))
 
@@ -644,6 +735,30 @@ def results_page(project_id):
     added = request.args.get("added", type=int)
     added_intent = next((i for i in member["intents"] if i["id"] == added), None)
 
+    # Then & Now mode: how the latest search of each category went, so an
+    # empty category says whether nothing was found or a source failed.
+    run_summary = {}
+
+    if project["research_mode"] == "then_now":
+        run_summary = {
+            row["intent_id"]: dict(row)
+            for row in db.query(
+                """
+                SELECT q.intent_id, COUNT(*) AS runs,
+                    SUM(CASE WHEN s.error IS NOT NULL AND s.error != '' THEN 1 ELSE 0 END) AS errors,
+                    SUM(s.returned) AS returned
+                FROM search_runs s JOIN queries q ON q.id = s.query_id
+                JOIN intents i ON i.id = q.intent_id
+                WHERE i.cast_member_id = ? AND s.job_id = (
+                    SELECT MAX(s2.job_id) FROM search_runs s2 JOIN queries q2 ON q2.id = s2.query_id
+                    WHERE q2.intent_id = q.intent_id
+                )
+                GROUP BY q.intent_id
+                """,
+                (member["id"],)
+            )
+        }
+
     return render_template(
         "results.html",
         project=project,
@@ -657,14 +772,15 @@ def results_page(project_id):
         source_order=[s["id"] for s in project["settings"]["sources"] if s["enabled"]],
         job=pipeline.active_job(project_id),
         group_by=request.args.get("group", "source"),
-        added_intent=added_intent
+        added_intent=added_intent,
+        run_summary=run_summary
     )
 
 
 @app.route("/projects/<int:project_id>/manual", methods=["POST"])
 def manual_search(project_id):
 
-    get_project_or_404(project_id)
+    project = get_project_or_404(project_id)
 
     query = (request.form.get("query") or "").strip()
 
@@ -672,6 +788,24 @@ def manual_search(project_id):
         return redirect(request.referrer or url_for("results_page", project_id=project_id))
 
     cast_member_id = request.form.get("cast_member_id", type=int)
+
+    if project["research_mode"] == "then_now":
+
+        # The extra query joins this cast member's Then or Now research;
+        # no third category is created.
+        category = request.form.get("category")
+
+        if category not in THEN_NOW_CATEGORIES:
+            return render_error("Choose whether the extra search is for Then or Now.", 400)
+
+        intent_id = projects.add_then_now_search(project_id, cast_member_id, category, query)
+
+        if intent_id is None:
+            return render_error("That cast member has no research for this category.", 400)
+
+        job_id = pipeline.start_job(project_id, current_editor(), intent_ids={intent_id})
+
+        return redirect(url_for("job_page", job_id=job_id, cast=cast_member_id))
 
     member_id, intent_id = projects.add_manual_search(
         project_id, query, request.form.get("person", ""), cast_member_id
@@ -717,6 +851,8 @@ def feedback():
 
     if not result:
         abort(404)
+
+    get_project_or_404(result["project_id"])
 
     image_key = normalize_url(result["image_url"])
     editor = current_editor()
@@ -780,8 +916,17 @@ def thumbnail_proxy():
 
     url = request.args.get("url", "")
 
-    known = db.query_one(
-        "SELECT 1 FROM results WHERE thumbnail_url = ? OR image_url = ? LIMIT 1", (url, url)
+    modes = allowed_modes()
+
+    # Only images of projects in a research mode this editor may use.
+    known = modes and db.query_one(
+        f"""
+        SELECT 1 FROM results r JOIN projects p ON p.id = r.project_id
+        WHERE (r.thumbnail_url = ? OR r.image_url = ?)
+          AND p.research_mode IN ({','.join('?' for _ in modes)})
+        LIMIT 1
+        """,
+        (url, url, *modes)
     )
 
     if not known or not url.startswith(("http://", "https://")):
@@ -842,33 +987,70 @@ def query_log(project_id):
         (project_id,)
     )
 
-    return render_template("log.html", project=project, runs=runs, rejected=rejected)
+    # Then & Now mode: what the checks did with each search's results.
+    checks = {}
+
+    if project["research_mode"] == "then_now":
+        checks = {
+            row["search_run_id"]: dict(row)
+            for row in db.query(
+                """
+                SELECT search_run_id,
+                    SUM(CASE WHEN hidden_reason = 'wrong_person' THEN 1 ELSE 0 END) AS wrong_person,
+                    SUM(CASE WHEN hidden_reason = 'too_small' THEN 1 ELSE 0 END) AS too_small,
+                    SUM(CASE WHEN hidden_reason IS NULL AND is_primary = 0 THEN 1 ELSE 0 END) AS duplicates,
+                    SUM(CASE WHEN identity_status IS NULL THEN 1 ELSE 0 END) AS unchecked
+                FROM results WHERE project_id = ? GROUP BY search_run_id
+                """,
+                (project_id,)
+            )
+        }
+
+    return render_template("log.html", project=project, runs=runs, rejected=rejected, checks=checks)
 
 
 @app.route("/insights")
 def insights():
     """Which query formats produce images editors actually use, per source."""
 
+    # Each research mode's statistics are kept apart, and only the modes
+    # this editor may use are shown.
+    modes = allowed_modes()
+
+    if not modes:
+        return render_template("insights.html", table=[], modes=modes)
+
+    marks = ",".join("?" for _ in modes)
+
     rows = {}
 
-    for row in db.query("SELECT found_by, verdict, category FROM feedback"):
+    for row in db.query(
+        f"""
+        SELECT f.found_by, f.verdict, f.category, p.research_mode
+        FROM feedback f JOIN projects p ON p.id = f.project_id
+        WHERE p.research_mode IN ({marks})
+        """,
+        modes
+    ):
 
         for entry in db.loads(row["found_by"], []):
 
-            key = (row["category"], entry.get("template_id"), entry.get("source_id"))
+            key = (row["research_mode"], row["category"], entry.get("template_id"), entry.get("source_id"))
 
             item = rows.setdefault(key, {"selected": 0, "useful": 0, "not_useful": 0})
             item[row["verdict"]] += 1
 
     shown = {
-        (row["category"], row["template_id"], row["source_id"]): row["n"]
+        (row["research_mode"], row["category"], row["template_id"], row["source_id"]): row["n"]
         for row in db.query(
-            """
-            SELECT i.category, q.template_id, r.source_id, COUNT(*) AS n
+            f"""
+            SELECT p.research_mode, i.category, q.template_id, r.source_id, COUNT(*) AS n
             FROM results r JOIN queries q ON q.id = r.query_id JOIN intents i ON i.id = r.intent_id
-            WHERE r.hidden_reason IS NULL
-            GROUP BY i.category, q.template_id, r.source_id
-            """
+                 JOIN projects p ON p.id = r.project_id
+            WHERE r.hidden_reason IS NULL AND p.research_mode IN ({marks})
+            GROUP BY p.research_mode, i.category, q.template_id, r.source_id
+            """,
+            modes
         )
     }
 
@@ -876,7 +1058,7 @@ def insights():
 
     for key in set(rows) | set(shown):
 
-        category, template_id, source_id = key
+        research_mode, category, template_id, source_id = key
 
         item = rows.get(key, {"selected": 0, "useful": 0, "not_useful": 0})
 
@@ -884,6 +1066,7 @@ def insights():
         good = item["useful"] + item["selected"]
 
         table.append({
+            "research_mode": research_mode,
             "category": category,
             "template_id": template_id or "",
             "source_id": source_id or "",
@@ -893,9 +1076,12 @@ def insights():
             "useful_rate": good / rated if rated else None
         })
 
-    table.sort(key=lambda r: (r["category"] or "", -(r["useful_rate"] or -1), -r["shown"]))
+    table.sort(key=lambda r: (
+        modes.index(r["research_mode"]) if r["research_mode"] in modes else 9,
+        r["category"] or "", -(r["useful_rate"] or -1), -r["shown"]
+    ))
 
-    return render_template("insights.html", table=table)
+    return render_template("insights.html", table=table, modes=modes)
 
 
 @app.route("/settings", methods=["GET", "POST"])

@@ -581,6 +581,19 @@ input[type=password] {
     .project-row { grid-template-columns: 1fr; gap: 4px; }
 }
 
+/* ---------- research modes ---------- */
+
+.mode-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+
+.mode-choice { display: flex; flex-direction: column; gap: 4px; color: var(--text); }
+.mode-choice p { color: var(--muted); margin: 0 0 14px; flex: 1; }
+.mode-choice .btn { align-self: flex-start; }
+.mode-choice:hover { border-color: var(--accent); text-decoration: none; }
+
+.mode-badge { vertical-align: middle; font-size: .8rem; }
+
+form.inline select { width: auto; }
+
 .status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
 .status-dot.ok { background: var(--ok); }
 .status-dot.bad { background: var(--bad); }

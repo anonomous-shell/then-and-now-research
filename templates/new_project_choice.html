@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+
+{% block title %}New project · Then &amp; Now Research{% endblock %}
+
+{% block content %}
+
+<div class="page-head">
+    <div>
+        <h1>New project</h1>
+        <p>Choose the kind of research for this project.</p>
+    </div>
+</div>
+
+{# Shown every time; nothing is pre-selected or remembered. #}
+{% if allowed_modes %}
+<div class="mode-choices">
+    {% if 'detailed' in allowed_modes %}
+    <a class="card mode-choice" href="{{ url_for('new_project', research='detailed') }}">
+        <h2>Detailed Research</h2>
+        <p>Research images for the specific topics, relationships, career developments, events, and other subjects discussed in the script.</p>
+        <span class="btn primary">Choose Detailed Research</span>
+    </a>
+    {% endif %}
+
+    {% if 'then_now' in allowed_modes %}
+    <a class="card mode-choice" href="{{ url_for('new_project', research='then_now') }}">
+        <h2>Then &amp; Now Research</h2>
+        <p>Find original character images and recent real-life photographs for every cast member in the script.</p>
+        <span class="btn primary">Choose Then &amp; Now Research</span>
+    </a>
+    {% endif %}
+</div>
+{% else %}
+<div class="notice warn">Your account has no research access yet. Ask an admin to give you access on the Team page.</div>
+{% endif %}
+
+{% endblock %}
