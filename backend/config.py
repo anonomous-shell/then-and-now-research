@@ -99,6 +99,10 @@ CURRENT_CACHE_DAYS = env_int("CURRENT_CACHE_DAYS", 2)
 # Threads fetching thumbnails for fingerprints / face checks.
 FINGERPRINT_WORKERS = env_int("FINGERPRINT_WORKERS", 12)
 
+# Research jobs that may run at the same time, for every editor and both
+# research modes together. The rest wait in one queue, oldest first.
+MAX_ACTIVE_JOBS = max(1, env_int("MAX_ACTIVE_JOBS", 1))
+
 
 # --------------------------------------------------
 # AI SCRIPT ANALYSIS (optional)

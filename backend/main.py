@@ -22,7 +22,7 @@ import auth
 import db
 import pipeline
 import projects
-from config import BASE_DIR, HOST, PORT, SECRET_KEY, SECURE_COOKIES, UPLOAD_DIR, llm_available
+from config import BASE_DIR, HOST, MAX_ACTIVE_JOBS, PORT, SECRET_KEY, SECURE_COOKIES, UPLOAD_DIR, llm_available
 from parser.script_parser import extract_text_from_pdf
 from research.query_templates import CATEGORIES, THEN_NOW_CATEGORIES, category_label
 from research.query_validator import BEFORE_AFTER, THEN_AND_NOW
@@ -133,7 +133,14 @@ def inject_globals():
 
     editor = current_editor_row() if current_editor() else None
 
+    queue = db.query_one(
+        "SELECT SUM(status = 'running') AS running, SUM(status = 'queued') AS waiting "
+        "FROM jobs WHERE status IN ('queued', 'running')"
+    ) if editor else None
+
     return {
+        "queue_running": (queue and queue["running"]) or 0,
+        "queue_waiting": (queue and queue["waiting"]) or 0,
         "editor": current_editor(),
         "is_admin": bool(editor and editor["is_admin"]),
         "allowed_modes": auth.allowed_modes(editor),
@@ -622,7 +629,21 @@ def delete_project(project_id):
 # JOBS
 # --------------------------------------------------
 
+def can_cancel(job):
+    """The editor who started a job, or an admin, may stop it."""
+
+    editor = current_editor_row()
+
+    return bool(editor) and job["status"] in pipeline.ACTIVE and not job["cancel_requested"] and (
+        editor["is_admin"] or job["created_by"] == editor["name"]
+    )
+
+
 def job_json(job):
+
+    position = pipeline.queue_position(job)
+
+    running = db.query_one("SELECT COUNT(*) AS n FROM jobs WHERE status = 'running'")["n"]
 
     return {
         "id": job["id"],
@@ -632,6 +653,10 @@ def job_json(job):
         "done": job["done"],
         "total": job["total"],
         "message": job["message"],
+        "queue_position": position,
+        "running_ahead": running if position else 0,
+        "stopping": bool(job["cancel_requested"]) and job["status"] == "running",
+        "can_cancel": can_cancel(job),
         "results_url": url_for("results_page", project_id=job["project_id"])
     }
 
@@ -646,13 +671,65 @@ def job_page(job_id):
 
 @app.route("/jobs/<int:job_id>/retry", methods=["POST"])
 def retry_job(job_id):
-    """Run the project again; searches that already finished come from the cache."""
+    """
+    Search the same thing again (the same cast members / topics); it joins
+    the end of the queue. Searches that already finished come from the cache.
+    """
 
     job = get_job_or_404(job_id)
 
-    new_job = pipeline.start_job(job["project_id"], current_editor())
+    cast_ids, intent_ids = pipeline.scope_of(job)
+
+    new_job = pipeline.start_job(
+        job["project_id"], current_editor(), refresh=bool(job["refresh"]),
+        cast_member_ids=cast_ids, intent_ids=intent_ids
+    )
 
     return redirect(url_for("job_page", job_id=new_job))
+
+
+@app.route("/jobs/<int:job_id>/cancel", methods=["POST"])
+def cancel_job(job_id):
+
+    job = get_job_or_404(job_id)
+
+    if not can_cancel(job):
+        abort(403)
+
+    pipeline.cancel_job(job_id, current_editor())
+
+    target = request.form.get("next")
+
+    return redirect(safe_next(target) if target else url_for("job_page", job_id=job_id))
+
+
+@app.route("/queue")
+def queue_page():
+    """Every running and waiting search, for every editor and research type."""
+
+    modes = allowed_modes()
+
+    rows = []
+    position = 0
+
+    for job in pipeline.queue_overview():
+
+        if job["status"] == "queued":
+            position += 1
+
+        # Other research types' project names are not shown to editors
+        # without access to them; the queue place still is.
+        visible = job["research_mode"] in modes
+
+        rows.append({
+            "job": job,
+            "position": position if job["status"] == "queued" else None,
+            "project": job["project_name"] if visible else "A project you don't have access to",
+            "visible": visible,
+            "can_cancel": visible and can_cancel(job)
+        })
+
+    return render_template("queue.html", rows=rows, max_active=MAX_ACTIVE_JOBS)
 
 
 @app.route("/api/jobs/<int:job_id>")

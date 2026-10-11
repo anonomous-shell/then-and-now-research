@@ -73,7 +73,9 @@
     </div>
 </div>
 
-{% if job %}
+{% if job and job.status == 'queued' %}
+<div class="notice">A search for this project is waiting in the queue (#{{ job.queue_position }}) — <a href="{{ url_for('job_page', job_id=job.id) }}">see its status</a>. It starts by itself.</div>
+{% elif job %}
 <div class="notice">Research is still running — <a href="{{ url_for('job_page', job_id=job.id) }}">follow progress</a>. Results below may be incomplete.</div>
 {% endif %}
 

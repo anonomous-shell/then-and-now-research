@@ -594,6 +594,21 @@ input[type=password] {
 
 form.inline select { width: auto; }
 
+/* ---------- search queue ---------- */
+
+.queue-place { display: flex; align-items: center; gap: 16px; }
+
+.queue-number {
+    font-size: 2.2rem;
+    font-weight: 800;
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+    min-width: 64px;
+    text-align: center;
+}
+
+tr.mine td { background: var(--accent-soft); }
+
 .status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
 .status-dot.ok { background: var(--ok); }
 .status-dot.bad { background: var(--bad); }

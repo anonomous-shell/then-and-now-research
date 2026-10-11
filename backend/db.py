@@ -80,7 +80,7 @@ CREATE TABLE IF NOT EXISTS queries (
 CREATE TABLE IF NOT EXISTS jobs (
     id          INTEGER PRIMARY KEY,
     project_id  INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    status      TEXT NOT NULL,                   -- queued | running | done | failed
+    status      TEXT NOT NULL,                   -- queued | running | done | failed | cancelled
     phase       TEXT,
     done        INTEGER NOT NULL DEFAULT 0,
     total       INTEGER NOT NULL DEFAULT 0,
@@ -88,8 +88,14 @@ CREATE TABLE IF NOT EXISTS jobs (
     refresh     INTEGER NOT NULL DEFAULT 0,
     created_by  TEXT,
     started_at  TEXT,
-    finished_at TEXT
+    finished_at TEXT,
+    scope_json  TEXT,                            -- {"cast_member_ids", "intent_ids"} or NULL = whole project
+    queued_at   TEXT,
+    cancel_requested INTEGER NOT NULL DEFAULT 0,
+    cancelled_by TEXT
 );
+
+CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status, id);
 
 -- Query log: every (query, source) request, for the audit trail.
 CREATE TABLE IF NOT EXISTS search_runs (
@@ -224,7 +230,13 @@ MIGRATIONS = [
     # Detailed Research project, and every existing editor keeps Detailed
     # Research only, so the defaults preserve what they could do before.
     ("projects", "research_mode", "TEXT NOT NULL DEFAULT 'detailed'"),   # detailed | then_now
-    ("editors", "research_access", "TEXT NOT NULL DEFAULT 'detailed'")   # detailed | then_now | both
+    ("editors", "research_access", "TEXT NOT NULL DEFAULT 'detailed'"),  # detailed | then_now | both
+    # The shared search queue: what a waiting job will search, when it
+    # joined the queue, and cancellation.
+    ("jobs", "scope_json", "TEXT"),
+    ("jobs", "queued_at", "TEXT"),
+    ("jobs", "cancel_requested", "INTEGER NOT NULL DEFAULT 0"),
+    ("jobs", "cancelled_by", "TEXT")
 ]
 
 

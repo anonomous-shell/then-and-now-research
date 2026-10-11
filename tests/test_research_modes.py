@@ -110,7 +110,7 @@ def run_job_now(project_id, **kwargs):
     """Run a research job in this thread, with searching faked."""
 
     job_id = db.insert(
-        "jobs", project_id=project_id, status="queued", phase="Starting",
+        "jobs", project_id=project_id, status="running", phase="Starting",
         refresh=int(kwargs.pop("refresh", False)), created_by="test", started_at=db.now()
     )
 

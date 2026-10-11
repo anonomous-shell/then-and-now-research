@@ -87,6 +87,28 @@ their admin rights whatever is set. Access is checked by the server on every
 page and API request, so a hidden button is never the only protection, and a
 change takes effect on the editor's next click without signing them out.
 
+## Search queue
+
+Every search, by every editor and in both research types, joins **one
+queue**. One search runs at a time (set `MAX_ACTIVE_JOBS` to allow more); the
+others wait in the order they were started and begin by themselves when the
+one ahead finishes, fails or is stopped.
+
+- The job page shows **"You are #2 in the queue"**, how many are running and
+  waiting ahead, and the live progress once it starts. The **Queue** page (and
+  the count next to it in the menu) lists everything running and waiting.
+  Project names from a research type an editor can't open are not shown to them.
+- **Leave the queue / Stop search**: editors can stop their own searches,
+  admins anyone's. A waiting search leaves at once; a running one stops within
+  a few seconds and keeps the photos it already found (they may not be
+  identity-checked yet: **Retry** searches the same thing again, reusing the
+  cache).
+- The same search started twice while it is still waiting or running is
+  queued only once.
+- A search that fails, is stopped, or whose worker dies never blocks the
+  queue; the next one starts. After a server restart a search that was running
+  shows **Retry**, and waiting searches keep their place and continue.
+
 ## Using it
 
 - **Script research**: New project → upload the PDF (or paste the script) →

@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+
+{% block title %}Queue · Then &amp; Now Research{% endblock %}
+
+{% block content %}
+
+<div class="page-head">
+    <div>
+        <h1>Search queue</h1>
+        <p>Every editor's searches, both research types, in one queue. {{ max_active }} search{{ 'es' if max_active > 1 }} run{{ 's' if max_active == 1 }} at a time; the next one starts by itself when it finishes, fails or is stopped.</p>
+    </div>
+    <a class="btn" href="{{ url_for('queue_page') }}">Refresh</a>
+</div>
+
+<div class="card">
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr><th>Place</th><th>Project</th><th>Started by</th><th>Status</th><th>Since</th><th></th></tr>
+            </thead>
+            <tbody>
+                {% for row in rows %}
+                {% set j = row.job %}
+                <tr class="{{ 'mine' if j.created_by == editor }}">
+                    <td class="nowrap">
+                        {% if j.status == 'running' %}<span class="badge info">Running</span>
+                        {% else %}<b>#{{ row.position }}</b>{% endif %}
+                    </td>
+                    <td>
+                        {% if row.visible %}<a href="{{ url_for('job_page', job_id=j.id) }}">{{ row.project }}</a>
+                        <span class="badge {{ 'accent' if j.research_mode == 'then_now' }}">{{ research_mode_names[j.research_mode] }}</span>
+                        {% else %}<span class="muted">{{ row.project }}</span>{% endif %}
+                    </td>
+                    <td class="nowrap">{{ j.created_by or '—' }}{% if j.created_by == editor %} <span class="muted small">(you)</span>{% endif %}</td>
+                    <td class="small">
+                        {% if j.status == 'running' %}
+                            {{ 'Stopping…' if j.cancel_requested else j.phase }}{% if j.total and not j.cancel_requested %} · {{ j.done }} of {{ j.total }}{% endif %}
+                        {% else %}Waiting{% endif %}
+                    </td>
+                    <td class="nowrap small muted">{{ ((j.started_at if j.status == 'running' else j.queued_at) or '')[11:16] }}</td>
+                    <td>
+                        {% if row.can_cancel %}
+                        <form method="post" action="{{ url_for('cancel_job', job_id=j.id) }}"
+                              onsubmit="return confirm('{{ 'Stop this search? Photos found so far are kept.' if j.status == 'running' else 'Remove this search from the queue?' }}')">
+                            <input type="hidden" name="next" value="{{ url_for('queue_page') }}">
+                            <button class="btn small danger" type="submit">{{ 'Stop' if j.status == 'running' else 'Remove' }}</button>
+                        </form>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% else %}
+                <tr><td colspan="6" class="muted">Nothing is running or waiting. A new search starts straight away.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <p class="help">Editors can stop their own searches; admins can stop any. Times are UTC.</p>
+</div>
+
+{% endblock %}

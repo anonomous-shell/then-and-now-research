@@ -15,7 +15,7 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import db
-from config import CURRENT_CACHE_DAYS
+from config import CURRENT_CACHE_DAYS, MAX_ACTIVE_JOBS
 from projects import get_project
 from research.query_templates import CATEGORIES, PARTNER_TEMPLATE, category_label
 from search import cache
@@ -30,12 +30,173 @@ OFFLINE_SKIP = "skipped: SearXNG is offline"
 _running = {}
 _running_lock = threading.Lock()
 
+# Jobs asked to stop while running; checked often by the job thread.
+_cancelled = set()
+
+
+class JobCancelled(Exception):
+    """An editor stopped the job."""
+
 
 # --------------------------------------------------
-# JOBS
+# SEARCH QUEUE
 # --------------------------------------------------
+#
+# Every research job of every editor and both research modes joins one
+# queue. At most MAX_ACTIVE_JOBS run at a time (one by default); the rest
+# wait as "queued", oldest first, and start by themselves when a running
+# job finishes, fails or is cancelled. The queue lives in the database,
+# so waiting jobs survive a restart, and _dispatch() is called at every
+# point that could free a place, so the queue can't stall.
+
+ACTIVE = ("queued", "running")
+
+
+def scope_of(job):
+    """(cast_member_ids, intent_ids) a job searches; None means all."""
+
+    scope = db.loads(job["scope_json"]) if job["scope_json"] else {}
+
+    cast_ids = set(scope.get("cast_member_ids") or []) or None
+    intent_ids = set(scope.get("intent_ids") or []) or None
+
+    return cast_ids, intent_ids
+
+
+def scope_json(cast_member_ids=None, intent_ids=None):
+
+    if not cast_member_ids and not intent_ids:
+        return None
+
+    return db.dumps({
+        "cast_member_ids": sorted(cast_member_ids or []),
+        "intent_ids": sorted(intent_ids or [])
+    })
+
+
+def start_job(project_id, editor="", refresh=False, cast_member_ids=None, intent_ids=None):
+    """
+    Queue research of a project (or part of it). The same search asked
+    for twice while it is still waiting or running is not queued again.
+    """
+
+    scope = scope_json(cast_member_ids, intent_ids)
+
+    with _running_lock:
+
+        for existing in db.query(
+            "SELECT * FROM jobs WHERE project_id = ? AND status IN ('queued', 'running') "
+            "AND cancel_requested = 0 ORDER BY id",
+            (project_id,)
+        ):
+            if existing["scope_json"] == scope and bool(existing["refresh"]) == bool(refresh):
+                return existing["id"]
+
+        job_id = db.insert(
+            "jobs",
+            project_id=project_id,
+            status="queued",
+            phase="Waiting in the queue",
+            refresh=int(refresh),
+            created_by=editor,
+            scope_json=scope,
+            queued_at=db.now()
+        )
+
+    dispatch()
+
+    return job_id
+
+
+def dispatch():
+    """Start waiting jobs, oldest first, while there is room."""
+
+    with _running_lock:
+
+        for job_id in [j for j, thread in _running.items() if not thread.is_alive()]:
+            _running.pop(job_id, None)
+
+        while len(_running) < MAX_ACTIVE_JOBS:
+
+            job = db.query_one(
+                "SELECT * FROM jobs WHERE status = 'queued' ORDER BY id LIMIT 1"
+            )
+
+            if job is None:
+                return
+
+            update_job(job["id"], status="running", phase="Starting", started_at=db.now(), message="")
+
+            cast_ids, intent_ids = scope_of(job)
+
+            thread = threading.Thread(
+                target=run_job,
+                args=(job["id"], cast_ids, intent_ids),
+                name=f"research-job-{job['id']}",
+                daemon=True
+            )
+
+            _running[job["id"]] = thread
+
+            # Started inside the lock so the watchdog never sees it unstarted.
+            thread.start()
+
+
+def queue_position(job):
+    """1 for the next job to start, 2 after it...; None when not waiting."""
+
+    if job["status"] != "queued":
+        return None
+
+    return db.query_one(
+        "SELECT COUNT(*) AS n FROM jobs WHERE status = 'queued' AND id <= ?", (job["id"],)
+    )["n"]
+
+
+def queue_overview():
+    """Every running and waiting job, in queue order."""
+
+    return db.query(
+        """
+        SELECT j.*, p.name AS project_name, p.research_mode
+        FROM jobs j JOIN projects p ON p.id = j.project_id
+        WHERE j.status IN ('queued', 'running')
+        ORDER BY CASE j.status WHEN 'running' THEN 0 ELSE 1 END, j.id
+        """
+    )
+
+
+def cancel_job(job_id, editor=""):
+    """
+    Stop a job. A waiting one leaves the queue at once; a running one
+    stops at its next check (within a few seconds) and keeps what it
+    already found. Returns False when the job had already ended.
+    """
+
+    with _running_lock:
+
+        job = db.query_one("SELECT * FROM jobs WHERE id = ?", (job_id,))
+
+        if not job or job["status"] not in ACTIVE:
+            return False
+
+        if job["status"] == "queued":
+            update_job(
+                job_id, status="cancelled", phase="Cancelled", cancel_requested=1, cancelled_by=editor,
+                message=f"Removed from the queue by {editor or 'an editor'} before it started.",
+                finished_at=db.now()
+            )
+        else:
+            update_job(job_id, cancel_requested=1, cancelled_by=editor, message="Stopping…")
+            _cancelled.add(job_id)
+
+    dispatch()
+
+    return True
+
 
 def active_job(project_id):
+    """The project's newest waiting or running job, or None."""
 
     job = db.query_one(
         "SELECT * FROM jobs WHERE project_id = ? AND status IN ('queued', 'running') ORDER BY id DESC",
@@ -47,45 +208,19 @@ def active_job(project_id):
 
     job = check_job(job)
 
-    return job if job["status"] in ("queued", "running") else None
+    if job["status"] not in ACTIVE:
+        return None
+
+    return {**dict(job), "queue_position": queue_position(job)}
 
 
-def start_job(project_id, editor="", refresh=False, cast_member_ids=None, intent_ids=None):
-    """Start researching a project (or part of it) in the background."""
+def stop_requested(job_id):
+    return job_id in _cancelled
 
-    with _running_lock:
 
-        existing = db.query_one(
-            "SELECT id FROM jobs WHERE project_id = ? AND status IN ('queued', 'running') ORDER BY id DESC",
-            (project_id,)
-        )
-
-        if existing and existing["id"] in _running and _running[existing["id"]].is_alive():
-            return existing["id"]
-
-        job_id = db.insert(
-            "jobs",
-            project_id=project_id,
-            status="queued",
-            phase="Starting",
-            refresh=int(refresh),
-            created_by=editor,
-            started_at=db.now()
-        )
-
-        thread = threading.Thread(
-            target=run_job,
-            args=(job_id, cast_member_ids, intent_ids),
-            name=f"research-job-{job_id}",
-            daemon=True
-        )
-
-        _running[job_id] = thread
-
-        # Started inside the lock so the watchdog never sees it unstarted.
-        thread.start()
-
-    return job_id
+def check_cancelled(job_id):
+    if job_id in _cancelled:
+        raise JobCancelled()
 
 
 def update_job(job_id, **values):
@@ -96,14 +231,26 @@ def update_job(job_id, **values):
 
 
 def recover_interrupted_jobs():
-    """Jobs that were running when the server stopped can never finish."""
+    """
+    At start-up: a job that was running when the server stopped can never
+    finish, so it is failed (with Retry). Waiting jobs keep their place.
+    """
 
     db.execute(
         "UPDATE jobs SET status = 'failed', phase = 'Failed', "
         "message = 'Interrupted: the server restarted. Press Retry; finished searches are reused.', "
-        "finished_at = ? WHERE status IN ('queued', 'running')",
+        "finished_at = ? WHERE status = 'running'",
         (db.now(),)
     )
+
+    # A job cancelled while waiting can't be half-way through anything.
+    db.execute(
+        "UPDATE jobs SET status = 'cancelled', phase = 'Cancelled', finished_at = ? "
+        "WHERE status = 'queued' AND cancel_requested = 1",
+        (db.now(),)
+    )
+
+    dispatch()
 
 
 # --------------------------------------------------
@@ -266,6 +413,9 @@ def search_phase(job_id, project, scope, sources, refresh):
         futures = [executor.submit(run_search, task, settings, refresh, state) for task in tasks]
 
         for future in as_completed(futures):
+
+            # Stopped by an editor: what was found so far is already saved.
+            check_cancelled(job_id)
 
             task, items, from_cache, error, exhausted = future.result()
 
@@ -433,6 +583,8 @@ def then_now_search_phase(job_id, project, scope, sources, refresh):
 
         for future in as_completed(futures):
 
+            check_cancelled(job_id)
+
             task, outcomes = future.result()
 
             member, intent, source, _ = task
@@ -555,8 +707,11 @@ def verify_cast_member(member_id, project, source_rank, job_id):
         prints = fingerprints.ensure(
             {row["thumbnail_url"] for row in rows},
             progress=progress,
-            faces_needed=settings["identity"]
+            faces_needed=settings["identity"],
+            should_stop=lambda: stop_requested(job_id)
         )
+
+        check_cancelled(job_id)
 
     # ---------- original image sizes the engine did not report ----------
     if settings["min_size"]:
@@ -567,7 +722,9 @@ def verify_cast_member(member_id, project, source_rank, job_id):
 
             update_job(job_id, message=f"{member['actor']}: reading {len(unknown)} image sizes")
 
-            sizes = fingerprints.ensure_sizes(unknown)
+            sizes = fingerprints.ensure_sizes(unknown, should_stop=lambda: stop_requested(job_id))
+
+            check_cancelled(job_id)
 
             for row in rows:
 
@@ -712,61 +869,15 @@ def verify_cast_member(member_id, project, source_rank, job_id):
 # --------------------------------------------------
 
 def run_job(job_id, cast_member_ids=None, intent_ids=None):
+    """A job's thread: research, then record how it ended and start the next."""
 
     try:
 
-        job = db.query_one("SELECT * FROM jobs WHERE id = ?", (job_id,))
+        research(job_id, cast_member_ids, intent_ids)
 
-        project = get_project(job["project_id"])
+    except JobCancelled:
 
-        sources = enabled_sources(project["settings"]["sources"])
-
-        if not sources:
-            raise RuntimeError("No sources selected")
-
-        scope = load_scope(project["id"], cast_member_ids, intent_ids)
-
-        if not scope:
-            raise RuntimeError("Nothing to search: no enabled queries")
-
-        if instance_engines(max_age=0) is None:
-            raise SearxngUnavailable(unreachable_reason())
-
-        if project["research_mode"] == "then_now":
-
-            # Earlier results are replaced per category and source only
-            # once the new search has worked (see replace_previous).
-            then_now_search_phase(job_id, project, scope, sources, bool(job["refresh"]))
-
-        else:
-
-            # A new run replaces the previous results of the same intents.
-            intent_scope = sorted({intent["id"] for _, intent, _ in scope})
-
-            for start in range(0, len(intent_scope), 500):
-                chunk = intent_scope[start:start + 500]
-                db.execute(
-                    f"DELETE FROM results WHERE intent_id IN ({','.join('?' for _ in chunk)})",
-                    chunk
-                )
-
-            search_phase(job_id, project, scope, sources, bool(job["refresh"]))
-
-        source_rank = {source.id: index for index, source in enumerate(sources)}
-
-        members = sorted({member["id"] for member, _, _ in scope})
-
-        update_job(job_id, phase="Verifying identity and removing duplicates", done=0, total=len(members))
-
-        for index, member_id in enumerate(members):
-
-            verify_cast_member(member_id, project, source_rank, job_id)
-
-            update_job(job_id, done=index + 1)
-
-        db.execute("UPDATE projects SET status = 'ready' WHERE id = ?", (project["id"],))
-
-        update_job(job_id, status="done", phase="Done", message="", finished_at=db.now())
+        mark_cancelled(job_id)
 
     except BaseException as error:
 
@@ -778,6 +889,94 @@ def run_job(job_id, cast_member_ids=None, intent_ids=None):
 
         with _running_lock:
             _running.pop(job_id, None)
+            _cancelled.discard(job_id)
+
+        # The next waiting job starts, whatever happened to this one.
+        try:
+            dispatch()
+        except Exception:
+            traceback.print_exc()
+
+
+def research(job_id, cast_member_ids=None, intent_ids=None):
+    """Search, verify and finish one job. Raises JobCancelled when stopped."""
+
+    check_cancelled(job_id)
+
+    job = db.query_one("SELECT * FROM jobs WHERE id = ?", (job_id,))
+
+    project = get_project(job["project_id"])
+
+    sources = enabled_sources(project["settings"]["sources"])
+
+    if not sources:
+        raise RuntimeError("No sources selected")
+
+    scope = load_scope(project["id"], cast_member_ids, intent_ids)
+
+    if not scope:
+        raise RuntimeError("Nothing to search: no enabled queries")
+
+    if instance_engines(max_age=0) is None:
+        raise SearxngUnavailable(unreachable_reason())
+
+    if project["research_mode"] == "then_now":
+
+        # Earlier results are replaced per category and source only
+        # once the new search has worked (see replace_previous).
+        then_now_search_phase(job_id, project, scope, sources, bool(job["refresh"]))
+
+    else:
+
+        # A new run replaces the previous results of the same intents.
+        intent_scope = sorted({intent["id"] for _, intent, _ in scope})
+
+        for start in range(0, len(intent_scope), 500):
+            chunk = intent_scope[start:start + 500]
+            db.execute(
+                f"DELETE FROM results WHERE intent_id IN ({','.join('?' for _ in chunk)})",
+                chunk
+            )
+
+        search_phase(job_id, project, scope, sources, bool(job["refresh"]))
+
+    source_rank = {source.id: index for index, source in enumerate(sources)}
+
+    members = sorted({member["id"] for member, _, _ in scope})
+
+    update_job(job_id, phase="Verifying identity and removing duplicates", done=0, total=len(members))
+
+    for index, member_id in enumerate(members):
+
+        check_cancelled(job_id)
+
+        verify_cast_member(member_id, project, source_rank, job_id)
+
+        update_job(job_id, done=index + 1)
+
+    db.execute("UPDATE projects SET status = 'ready' WHERE id = ?", (project["id"],))
+
+    update_job(job_id, status="done", phase="Done", message="", finished_at=db.now())
+
+
+def mark_cancelled(job_id):
+
+    job = db.query_one("SELECT cancelled_by FROM jobs WHERE id = ?", (job_id,))
+
+    by = (job["cancelled_by"] if job else "") or "an editor"
+
+    for attempt in range(5):
+
+        try:
+            update_job(
+                job_id, status="cancelled", phase="Cancelled", finished_at=db.now(),
+                message=f"Stopped by {by}. Photos found before that are kept but may not be checked yet; "
+                        "Retry searches again (finished searches come from the cache)."
+            )
+            return
+        except Exception:
+            traceback.print_exc()
+            time.sleep(1 + attempt)
 
 
 def mark_failed(job_id, message):
@@ -795,21 +994,29 @@ def mark_failed(job_id, message):
 
 def check_job(job):
     """
-    Watchdog for the job page: a job the database calls "running" but
-    whose thread is gone can never finish, so report it as failed.
+    Watchdog for the job and results pages. A waiting job nudges the
+    queue (in case a place is free); a job the database calls "running"
+    but whose thread is gone can never finish, so it is reported as
+    failed (or cancelled, if that was asked for) and the queue moves on.
     """
 
-    if job["status"] not in ("queued", "running"):
+    if job["status"] not in ACTIVE:
         return job
 
     with _running_lock:
         thread = _running.get(job["id"])
 
-    if thread is not None and thread.is_alive():
-        return job
+    if job["status"] == "queued" or (thread is not None and thread.is_alive()):
+        dispatch()
+        return db.query_one("SELECT * FROM jobs WHERE id = ?", (job["id"],))
 
-    mark_failed(job["id"], "Research stopped unexpectedly (see the server console). Press Retry: "
-                           "finished searches are reused from the cache.")
+    if job["cancel_requested"]:
+        mark_cancelled(job["id"])
+    else:
+        mark_failed(job["id"], "Research stopped unexpectedly (see the server console). Press Retry: "
+                               "finished searches are reused from the cache.")
+
+    dispatch()
 
     return db.query_one("SELECT * FROM jobs WHERE id = ?", (job["id"],))
 

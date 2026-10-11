@@ -102,9 +102,29 @@
                 return;
             }
 
-            phase.textContent = job.phase || job.status;
+            // Waiting in the shared queue: show the place, not a progress bar.
+            const queued = job.status === "queued";
+
+            document.getElementById("job-queued").classList.toggle("hidden", !queued);
+            document.getElementById("job-progress").classList.toggle("hidden", queued);
+            document.getElementById("job-cancel").classList.toggle("hidden", !job.can_cancel);
+            document.getElementById("cancel-label").textContent = queued ? "Leave the queue" : "Stop search";
+
+            if (queued) {
+                const place = `#${job.queue_position}`;
+                document.getElementById("queue-position").textContent = place;
+                document.getElementById("queue-position-text").textContent = place;
+                const ahead = job.queue_position - 1;
+                document.getElementById("queue-ahead").textContent =
+                    `${job.running_ahead} running now` + (ahead > 0 ? `, ${ahead} waiting ahead of you` : "")
+                    + ". Your search starts by itself, so you can leave this page.";
+                setTimeout(poll, 3000);
+                return;
+            }
+
+            phase.textContent = job.stopping ? "Stopping…" : (job.phase || job.status);
             detail.textContent = job.total ? `${job.done} of ${job.total}` : "";
-            message.textContent = job.message || "";
+            message.textContent = job.stopping ? "" : (job.message || "");
             bar.style.width = job.total ? `${Math.round(100 * job.done / job.total)}%` : "5%";
 
             if (job.status === "done") {
@@ -118,9 +138,12 @@
                 return;
             }
 
-            if (job.status === "failed") {
+            if (job.status === "failed" || job.status === "cancelled") {
                 message.textContent = "";
-                document.getElementById("job-error").textContent = job.message || "Unknown error";
+                const error = document.getElementById("job-error");
+                error.textContent = job.message || (job.status === "cancelled" ? "Stopped." : "Unknown error");
+                error.classList.toggle("bad", job.status === "failed");
+                error.classList.toggle("warn", job.status === "cancelled");
                 document.getElementById("job-failed").classList.remove("hidden");
                 return;
             }

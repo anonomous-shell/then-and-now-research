@@ -16,6 +16,8 @@
     <nav>
         <a href="{{ url_for('home') }}" class="{{ 'active' if request.endpoint == 'home' }}">Projects</a>
         <a href="{{ url_for('new_project') }}" class="{{ 'active' if request.endpoint == 'new_project' }}">New project</a>
+        <a href="{{ url_for('queue_page') }}" class="{{ 'active' if request.endpoint == 'queue_page' }}"
+           title="{{ queue_running }} running, {{ queue_waiting }} waiting">Queue{% if queue_running or queue_waiting %} <span class="badge {{ 'warn' if queue_waiting else 'info' }}">{{ queue_running + queue_waiting }}</span>{% endif %}</a>
         <a href="{{ url_for('insights') }}" class="{{ 'active' if request.endpoint == 'insights' }}">Query insights</a>
         <a href="{{ url_for('settings_page') }}" class="{{ 'active' if request.endpoint == 'settings_page' }}">Settings</a>
         {% if is_admin %}<a href="{{ url_for('team') }}" class="{{ 'active' if request.endpoint == 'team' }}">Team</a>{% endif %}

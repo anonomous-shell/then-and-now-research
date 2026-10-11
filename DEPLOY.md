@@ -162,6 +162,11 @@ The two research types added:
 
 After deploying, give editors access to Then & Now Research on the **Team** page.
 
+The search queue added `jobs.scope_json`, `jobs.queued_at`,
+`jobs.cancel_requested` and `jobs.cancelled_by` (all empty / 0 for old jobs).
+The queue lives in the database and is run by the app process, so keep the
+app at **one Gunicorn worker** (as the `Dockerfile` already does); `MAX_ACTIVE_JOBS` (default 1) sets how many searches run at once.
+
 **Before deploying a database change**, take a backup: *app → the volume →
 Backups → Back up now* (or make sure a scheduled backup is recent).
 

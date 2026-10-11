@@ -143,10 +143,11 @@ def load(thumb_urls):
     return found
 
 
-def ensure(thumb_urls, progress=None, faces_needed=True):
+def ensure(thumb_urls, progress=None, faces_needed=True, should_stop=None):
     """
     Fingerprint every URL that has no stored fingerprint yet (or was
-    fingerprinted before the face models were installed).
+    fingerprinted before the face models were installed). `should_stop`
+    is asked after each image; when it says yes, the rest are skipped.
     """
 
     urls = {url for url in thumb_urls if url}
@@ -164,7 +165,9 @@ def ensure(thumb_urls, progress=None, faces_needed=True):
 
     done = 0
 
-    with ThreadPoolExecutor(max_workers=FINGERPRINT_WORKERS) as executor:
+    executor = ThreadPoolExecutor(max_workers=FINGERPRINT_WORKERS)
+
+    try:
 
         for row in executor.map(compute, missing):
 
@@ -184,6 +187,13 @@ def ensure(thumb_urls, progress=None, faces_needed=True):
 
             if progress:
                 progress(done, len(missing))
+
+            if should_stop and should_stop():
+                break
+
+    finally:
+        # Images not started yet are dropped; the few in flight finish.
+        executor.shutdown(wait=True, cancel_futures=True)
 
     return known
 
@@ -211,7 +221,7 @@ def probe_size(image_url):
     return None, None
 
 
-def ensure_sizes(image_urls):
+def ensure_sizes(image_urls, should_stop=None):
     """{image_url: (width, height)} for images whose size the engine did not report."""
 
     urls = [url for url in set(image_urls) if url]
@@ -228,7 +238,9 @@ def ensure_sizes(image_urls):
 
     missing = [url for url in urls if url not in sizes]
 
-    with ThreadPoolExecutor(max_workers=FINGERPRINT_WORKERS) as executor:
+    executor = ThreadPoolExecutor(max_workers=FINGERPRINT_WORKERS)
+
+    try:
 
         for url, (width, height) in zip(missing, executor.map(probe_size, missing)):
 
@@ -238,5 +250,11 @@ def ensure_sizes(image_urls):
                 "INSERT OR REPLACE INTO image_sizes (image_url, width, height, fetched_at) VALUES (?, ?, ?, ?)",
                 (url, width, height, db.now())
             )
+
+            if should_stop and should_stop():
+                break
+
+    finally:
+        executor.shutdown(wait=True, cancel_futures=True)
 
     return sizes

@@ -12,15 +12,42 @@
 </div>
 
 <div class="card" id="job" data-job="{{ job.id }}">
-    <h2 id="job-phase">{{ job.phase or job.status }}</h2>
-    <div class="progress"><div></div></div>
-    <div class="inline" style="justify-content: space-between">
-        <span id="job-detail" class="muted small"></span>
-        <span id="job-message" class="muted small mono"></span>
+
+    {# Waiting: the editor's place in the shared queue. #}
+    <div id="job-queued" class="{{ '' if job.status == 'queued' else 'hidden' }}">
+        <div class="queue-place">
+            <span class="queue-number" id="queue-position">#{{ job.queue_position or '' }}</span>
+            <div>
+                <h2 style="margin: 0">You are <span id="queue-position-text">#{{ job.queue_position or '' }}</span> in the queue</h2>
+                <p class="muted small" id="queue-ahead" style="margin: 4px 0 0">
+                    {% if job.queue_position %}{{ job.running_ahead }} running now{% if job.queue_position > 1 %}, {{ job.queue_position - 1 }} waiting ahead of you{% endif %}.{% endif %}
+                    Your search starts by itself, so you can leave this page.
+                </p>
+            </div>
+        </div>
     </div>
 
-    <div id="job-failed" class="{{ '' if job.status == 'failed' else 'hidden' }}" style="margin-top: 14px">
-        <div class="notice bad" id="job-error">{{ job.message if job.status == 'failed' else '' }}</div>
+    <div id="job-progress" class="{{ 'hidden' if job.status == 'queued' else '' }}">
+        <h2 id="job-phase">{{ job.phase or job.status }}</h2>
+        <div class="progress"><div></div></div>
+        <div class="inline" style="justify-content: space-between">
+            <span id="job-detail" class="muted small"></span>
+            <span id="job-message" class="muted small mono"></span>
+        </div>
+    </div>
+
+    <form method="post" action="{{ url_for('cancel_job', job_id=job.id) }}" id="job-cancel"
+          class="{{ '' if job.can_cancel else 'hidden' }}" style="margin-top: 12px"
+          onsubmit="return confirm(document.getElementById('job-queued').classList.contains('hidden')
+              ? 'Stop this search? Photos found so far are kept.'
+              : 'Leave the queue? Your search will not run.')">
+        <button class="btn danger small" type="submit">
+            <span id="cancel-label">{{ 'Leave the queue' if job.status == 'queued' else 'Stop search' }}</span>
+        </button>
+    </form>
+
+    <div id="job-failed" class="{{ '' if job.status in ('failed', 'cancelled') else 'hidden' }}" style="margin-top: 14px">
+        <div class="notice {{ 'warn' if job.status == 'cancelled' else 'bad' }}" id="job-error">{{ job.message if job.status in ('failed', 'cancelled') else '' }}</div>
         <form method="post" action="{{ url_for('retry_job', job_id=job.id) }}" class="inline">
             <button class="btn primary" type="submit">Retry</button>
             <a class="btn" href="{{ url_for('results_page', project_id=project.id) }}">See results found so far</a>
@@ -29,7 +56,9 @@
 </div>
 
 <p class="muted small">
-    You can leave this page — the research keeps running on the server.
+    Searches from every editor run one at a time, in the order they were started — see the
+    <a href="{{ url_for('queue_page') }}">queue</a>.
+    You can leave this page; the research keeps running on the server.
     Results already found are visible under <a href="{{ url_for('results_page', project_id=project.id) }}">results</a>.
 </p>
 
