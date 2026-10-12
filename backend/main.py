@@ -55,6 +55,26 @@ app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 
+def describe_search_error(error):
+    """A query-log error in plain words for the results page."""
+
+    text = (error or "").lower()
+
+    if "searxng" in text and ("offline" in text or "not reachable" in text):
+        return "SearXNG was not reachable"
+
+    if any(word in text for word in ("blocking", "blocked", "suspended", "access denied", "captcha", "403", "429")):
+        return "blocked by the search engine"
+
+    if "timeout" in text or "timed out" in text:
+        return "timed out"
+
+    if "disabled" in text or "unknown engine" in text or "no engine" in text:
+        return "not enabled in SearXNG"
+
+    return (error or "")[:90]
+
+
 @app.template_filter("looks_like_comparison")
 def looks_like_comparison(title):
     """A caption that reads like a ready-made then-and-now / before-after graphic."""
@@ -835,6 +855,37 @@ def results_page(project_id):
                 (member["id"],)
             )
         }
+
+        # Why they failed, per source, in plain words.
+        for row in db.query(
+            """
+            SELECT q.intent_id, s.source_id, s.error, COUNT(*) AS n
+            FROM search_runs s JOIN queries q ON q.id = s.query_id
+            JOIN intents i ON i.id = q.intent_id
+            WHERE i.cast_member_id = ? AND s.error IS NOT NULL AND s.error != '' AND s.job_id = (
+                SELECT MAX(s2.job_id) FROM search_runs s2 JOIN queries q2 ON q2.id = s2.query_id
+                WHERE q2.intent_id = q.intent_id
+            )
+            GROUP BY q.intent_id, s.source_id, s.error
+            """,
+            (member["id"],)
+        ):
+            summary = run_summary.get(row["intent_id"])
+
+            if summary is None:
+                continue
+
+            source = SOURCES_BY_ID[row["source_id"]].name if row["source_id"] in SOURCES_BY_ID else row["source_id"]
+
+            reasons = summary.setdefault("reasons", {})
+            key = (source, describe_search_error(row["error"]))
+            reasons[key] = reasons.get(key, 0) + row["n"]
+
+        for summary in run_summary.values():
+            summary["reasons"] = [
+                f"{source}: {reason}" + (f" ({n}×)" if n > 1 else "")
+                for (source, reason), n in sorted(summary.get("reasons", {}).items(), key=lambda item: -item[1])
+            ]
 
     return render_template(
         "results.html",

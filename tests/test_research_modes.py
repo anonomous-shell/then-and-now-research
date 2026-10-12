@@ -695,6 +695,27 @@ class ModesAndPermissions(unittest.TestCase):
             self.assertEqual(client.get(f"/projects/{project_id}/results").status_code, 200)
             self.assertEqual(client.get(f"/projects/{project_id}/log").status_code, 200)
 
+    def test_failed_searches_say_why(self):
+
+        intent = db.query_one(
+            "SELECT i.id, q.id AS query_id FROM intents i JOIN cast_members c ON c.id = i.cast_member_id "
+            "JOIN queries q ON q.intent_id = i.id WHERE c.project_id = ?", (self.then_now,)
+        )
+        job = db.insert("jobs", project_id=self.then_now, status="done", phase="Done", created_by="Tina",
+                        started_at=db.now())
+
+        for error in ("blocked: Suspended: access denied", "skipped: google images is blocking requests (x)", None):
+            db.insert("search_runs", job_id=job, query_id=intent["query_id"], source_id="google",
+                      adapted_query="q", requested=5, returned=0, error=error, created_at=db.now())
+
+        html = self.client("Tina").get(f"/projects/{self.then_now}/results").get_data(as_text=True)
+
+        self.assertIn("2 of 3 searches failed", html)
+        self.assertIn("Google Images: blocked by the search engine (2×)", html)
+
+        self.assertEqual(main.describe_search_error("failed: Read timed out. (read timeout=40)"), "timed out")
+        self.assertEqual(main.describe_search_error("skipped: SearXNG is offline"), "SearXNG was not reachable")
+
     def test_insights_only_show_permitted_modes(self):
 
         db.insert("feedback", project_id=self.then_now, image_key="k", intent_id=None, category="tn_then",

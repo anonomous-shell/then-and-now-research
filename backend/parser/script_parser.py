@@ -92,6 +92,17 @@ def clean_heading_line(line):
 
     line = line.replace("\u200b", "")
 
+    # Writer's notes after the heading, not part of any name:
+    # "Catherine Rollins (111 words)", "[~45 sec]", "- 1:20", "(2 min read)"
+    line = re.sub(
+        r"\s*(?:[(\[]\s*~?\s*\d[\d,.:]*\s*(?:words?|wds?|w|secs?|seconds?|mins?|minutes?)\b[^)\]]*[)\]]"
+        r"|\s[-\u2013\u2014]\s*~?\s*\d[\d,.:]*\s*(?:words?|secs?|seconds?|mins?|minutes?)\b.*"
+        r"|\s[-\u2013\u2014]\s*\d{1,2}:\d{2}\s*)\s*$",
+        "",
+        line,
+        flags=re.IGNORECASE
+    )
+
     return line.strip()
 
 

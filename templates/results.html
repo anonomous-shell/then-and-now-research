@@ -180,8 +180,10 @@
                     </span>
                     {% endif %}
                     {% if project.research_mode == 'then_now' and run_summary.get(intent.id, {}).get('errors') %}
+                    {% set s = run_summary[intent.id] %}
                     <a class="badge bad" href="{{ url_for('query_log', project_id=project.id) }}"
-                       title="Some sources failed or were blocked; their photos may be missing">{{ run_summary[intent.id].errors }} searches failed</a>
+                       title="{{ s.reasons|join(' · ') }} — open the query log for details">{{ s.errors }} of {{ s.runs }} searches failed</a>
+                    <span class="small muted failure-reasons">{{ s.reasons|join(' · ') }}</span>
                     {% endif %}
                     <form method="post" action="{{ url_for('refresh_search', project_id=project.id) }}">
                         <input type="hidden" name="intent_id" value="{{ intent.id }}">

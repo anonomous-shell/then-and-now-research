@@ -209,6 +209,20 @@ class Parsing(unittest.TestCase):
         self.assertEqual((heading["actor"], heading["character"]), ("Wilfrid Hyde-White", "Dr. Goodfellow"))
         self.assertEqual(parse_cast_heading("WILFRID HYDE-WHITE - Dr. Goodfellow")["actor"], "Wilfrid Hyde-White")
 
+    def test_word_counts_and_timings_are_not_part_of_the_name(self):
+        """Seen in a real script: "Catherine Rollins (111 words)" became the character."""
+
+        for heading in (
+            "MICHELLE BORTH as CATHERINE ROLLINS (111 words)",
+            "Michelle Borth — Catherine Rollins (111 words)",
+            "Michelle Borth (Catherine Rollins) (111 words)",
+            "MICHELLE BORTH as Catherine Rollins [~45 sec]",
+            "Michelle Borth - Catherine Rollins - 120 words",
+            "Michelle Borth as Catherine Rollins (2 min read)"
+        ):
+            parsed = parse_cast_heading(heading)
+            self.assertEqual((parsed["actor"], parsed["character"]), ("Michelle Borth", "Catherine Rollins"), heading)
+
     def test_title_lines_are_not_cast(self):
         self.assertIsNone(parse_cast_heading("DOC MARTIN (2004)"))
         self.assertIsNone(parse_cast_heading("Rowan & Martin's Laugh-In (TV Series 1967–1973)"))
